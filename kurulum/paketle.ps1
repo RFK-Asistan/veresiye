@@ -1,0 +1,59 @@
+param(
+  [string]$Ad = "Veresiye-Kurulum"
+)
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+$Stage = Join-Path $env:TEMP "veresiye-paket-stage"
+$Out = Join-Path $PSScriptRoot "cikti"
+$Iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+$Csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$Node = "C:\Program Files\nodejs\node.exe"
+
+if (-not (Test-Path $Iscc)) { throw "Inno Setup bulunamadi." }
+if (-not (Test-Path $Csc)) { throw "csc bulunamadi." }
+if (-not (Test-Path $Node)) { throw "Node.js 24 bulunamadi." }
+$version = & $Node -v
+if ($version -notlike "v24.14.*") { throw "Node $version paket icin uygun degil." }
+
+if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "src") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "public") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "hizmet") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "runtime") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "terminal") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "assets") | Out-Null
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+
+Copy-Item (Join-Path $Root "src\*") (Join-Path $Stage "src") -Recurse -Force
+Copy-Item (Join-Path $Root "public\*") (Join-Path $Stage "public") -Recurse -Force
+Copy-Item (Join-Path $Root "hizmet\VeresiyeHizmet.cs") (Join-Path $Stage "hizmet")
+Copy-Item (Join-Path $Root "hizmet\hizmet.ps1") (Join-Path $Stage "hizmet")
+Copy-Item (Join-Path $Root "hizmet\asInvoker.manifest") (Join-Path $Stage "hizmet")
+Copy-Item (Join-Path $Root "terminal\VeresiyeTerminal.cs") (Join-Path $Stage "terminal")
+Copy-Item (Join-Path $Root "assets\veresiye.ico") (Join-Path $Stage "assets")
+Copy-Item (Join-Path $PSScriptRoot "Veresiye.url") $Stage
+$versionSource = Get-Content (Join-Path $Root "src\version.js") -Raw
+if ($versionSource -notmatch 'APP_VERSION = "([^"]+)"') { throw "Uygulama surumu okunamadi." }
+$appVersion = $Matches[1]
+Set-Content -Path (Join-Path $Stage "surum.txt") -Value $appVersion -Encoding ascii
+Copy-Item $Node (Join-Path $Stage "runtime\node.exe")
+
+$forbidden = Get-ChildItem $Stage -Recurse -File | Where-Object {
+  $_.Extension -in ".db" -or $_.Name -like "*-wal" -or $_.Name -like "*-shm" -or $_.Name -like "*yedek*"
+}
+if ($forbidden) { throw "Paket asamasi veri dosyasi iceriyor." }
+
+$manifest = Join-Path $Stage "hizmet\asInvoker.manifest"
+& $Csc /nologo /target:winexe /optimize+ /r:System.ServiceProcess.dll "/win32manifest:$manifest" "/out:$(Join-Path $Stage 'hizmet\VeresiyeHizmet.exe')" (Join-Path $Stage "hizmet\VeresiyeHizmet.cs")
+if ($LASTEXITCODE -ne 0) { throw "Hizmet programi derlenemedi." }
+$icon = Join-Path $Root "assets\veresiye.ico"
+& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
+if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
+
+& $Iscc "/DStage=$Stage" "/DOutDir=$Out" "/DAppVersion=$appVersion" "/DSetupName=$Ad" (Join-Path $PSScriptRoot "veresiye.iss")
+if ($LASTEXITCODE -ne 0) { throw "Kurulum dosyasi olusturulamadi." }
+
+$setup = Join-Path $Out "$Ad.exe"
+if (-not (Test-Path $setup)) { throw "Setup.exe yok." }
+Write-Output $setup
+Write-Output ((Get-Item $setup).Length)
