@@ -30,6 +30,7 @@ Copy-Item (Join-Path $Root "hizmet\VeresiyeHizmet.cs") (Join-Path $Stage "hizmet
 Copy-Item (Join-Path $Root "hizmet\hizmet.ps1") (Join-Path $Stage "hizmet")
 Copy-Item (Join-Path $Root "hizmet\asInvoker.manifest") (Join-Path $Stage "hizmet")
 Copy-Item (Join-Path $Root "terminal\VeresiyeTerminal.cs") (Join-Path $Stage "terminal")
+Copy-Item (Join-Path $Root "terminal\Ed25519.cs") (Join-Path $Stage "terminal")
 Copy-Item (Join-Path $Root "assets\veresiye.ico") (Join-Path $Stage "assets")
 Copy-Item (Join-Path $PSScriptRoot "Veresiye.url") $Stage
 $versionSource = Get-Content (Join-Path $Root "src\version.js") -Raw
@@ -47,7 +48,7 @@ $manifest = Join-Path $Stage "hizmet\asInvoker.manifest"
 & $Csc /nologo /target:winexe /optimize+ /r:System.ServiceProcess.dll "/win32manifest:$manifest" "/out:$(Join-Path $Stage 'hizmet\VeresiyeHizmet.exe')" (Join-Path $Stage "hizmet\VeresiyeHizmet.cs")
 if ($LASTEXITCODE -ne 0) { throw "Hizmet programi derlenemedi." }
 $icon = Join-Path $Root "assets\veresiye.ico"
-& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
+& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Numerics.dll "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs") (Join-Path $Stage "terminal\Ed25519.cs")
 if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
 
 & $Iscc "/DStage=$Stage" "/DOutDir=$Out" "/DAppVersion=$appVersion" "/DSetupName=$Ad" (Join-Path $PSScriptRoot "veresiye.iss")

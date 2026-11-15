@@ -112,9 +112,10 @@ test("terminal ana bilgisayari bulur, sahte duyuruyu eler ve tahsilati paylasir"
   const helper = path.join(helperDir, "VeresiyeTerminal.exe");
   const compiled = spawnSync(frameworkCompiler(), [
     "/nologo", "/target:winexe", "/optimize+",
-    "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+    "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Numerics.dll",
     `/out:${helper}`,
     path.resolve("terminal", "VeresiyeTerminal.cs"),
+    path.resolve("terminal", "Ed25519.cs"),
   ], { encoding: "utf8" });
   assert.equal(compiled.status, 0, compiled.stderr || compiled.stdout);
   const httpPort = 8791;

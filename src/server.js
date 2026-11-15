@@ -11,6 +11,7 @@ import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
 import { appendLog, removeDatabaseSidecars, resolveLocations } from "./paths.js";
+import { createTerminalGate } from "./terminal-device.js";
 import { APP_VERSION, SCHEMA_VERSION } from "./version.js";
 import {
   REASONS,
@@ -648,6 +649,12 @@ function customerOut(row) {
   return { ...row, phoneDisplay: formatPhone(row.phone) };
 }
 
+const terminalGate = createTerminalGate({
+  lisans() {
+    return settings().get("lisans_numarasi") || "";
+  },
+});
+
 const routes = [
   ["GET", "/api/status", () => ({
     needsSetup: dbx.countUsers(db) === 0,
@@ -666,6 +673,21 @@ const routes = [
       host: os.hostname(),
       nonce,
     };
+  }],
+  ["POST", "/api/terminal/soru", () => terminalGate.issueChallenge()],
+  ["POST", "/api/terminal/imza", async (req) => {
+    const body = await readBody(req);
+    try {
+      return terminalGate.acceptSignature({
+        soruId: body.soruId,
+        acikAnahtar: body.acikAnahtar,
+        imza: body.imza,
+      });
+    } catch (error) {
+      if (error.code === "soru" || error.code === "sure") throw new HttpError(401, "Soru geçersiz.");
+      if (error.code === "imza") throw new HttpError(401, "İmza geçersiz.");
+      throw error;
+    }
   }],
   ["POST", "/api/setup", async (req) => {
     if (dbx.countUsers(db) > 0) throw new HttpError(409, "Kurulum zaten yapılmış.");
@@ -714,6 +736,13 @@ const routes = [
       throw new HttpError(401, "Kullanıcı adı veya şifre hatalı.");
     }
     assertMachineAccess(user, machine);
+    if (body.bilet) {
+      try {
+        terminalGate.consume(String(body.bilet));
+      } catch {
+        throw new HttpError(401, "Bilet geçersiz.");
+      }
+    }
     const token = newToken();
     dbx.createSession(db, {
       token,

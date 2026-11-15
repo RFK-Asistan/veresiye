@@ -1,0 +1,1 @@
+export const SELLER_PUBLIC_KEY = "fISr8EKPRelbv6hDo6JOjlxY8v4i8qM1dE61fZAGKG0=";

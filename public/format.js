@@ -280,3 +280,8 @@ export function statementPreset(today) {
 export function freshLaunch(search) {
   return new URLSearchParams(String(search || "")).get("acilis") === "1";
 }
+
+export function takeTicket(hash) {
+  const match = /^#bilet=([A-Za-z0-9_-]+)$/.exec(String(hash || ""));
+  return match ? match[1] : "";
+}

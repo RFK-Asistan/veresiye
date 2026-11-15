@@ -5,6 +5,10 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -27,6 +31,10 @@ class Options
     public int KesifPort = 8734;
     public string Surum = "";
     public string Cikti = "";
+    public bool CihazDurum;
+    public bool CihazBilet;
+    public bool CihazImzaVar;
+    public string CihazImza = "";
 
     public static Options Parse(string[] args)
     {
@@ -40,6 +48,13 @@ class Options
             else if (arg == "--kesif-port" && i + 1 < args.Length) options.KesifPort = int.Parse(args[++i]);
             else if (arg == "--surum" && i + 1 < args.Length) options.Surum = args[++i];
             else if (arg == "--cikti" && i + 1 < args.Length) options.Cikti = args[++i];
+            else if (arg == "--cihaz-durum") options.CihazDurum = true;
+            else if (arg == "--cihaz-bilet") options.CihazBilet = true;
+            else if (arg == "--cihaz-imza" && i + 1 < args.Length)
+            {
+                options.CihazImzaVar = true;
+                options.CihazImza = args[++i];
+            }
         }
         return options;
     }
@@ -279,7 +294,10 @@ class Finder
 
     public static void Open(Found found)
     {
-        Process.Start("http://" + found.Address + ":" + found.Port + "/?acilis=1");
+        string url = "http://" + found.Address + ":" + found.Port + "/?acilis=1";
+        string ticket = DeviceKey.TryTicket(found.Address, found.Port);
+        if (ticket != "") url += "#bilet=" + ticket;
+        Process.Start(url);
     }
 }
 
@@ -381,6 +399,21 @@ class Program
     static void Main(string[] args)
     {
         Options options = Options.Parse(args);
+        if (options.CihazDurum || options.CihazImzaVar || options.CihazBilet)
+        {
+            try
+            {
+                if (options.CihazDurum) Console.Out.WriteLine(DeviceKey.StatusJson());
+                else if (options.CihazImzaVar) Console.Out.WriteLine(DeviceKey.SignJson(options.CihazImza));
+                else Console.Out.WriteLine(DeviceKey.TicketJson(options.Adres, options.Port));
+                Environment.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                try { Console.Out.WriteLine("{\"hata\":\"" + ex.Message + "\"}"); } catch { }
+                Environment.Exit(4);
+            }
+        }
         if (options.Bul || options.Adres != "")
         {
             Result result = Finder.Run(options);
@@ -389,5 +422,216 @@ class Program
         }
         Application.EnableVisualStyles();
         Application.Run(new MainForm());
+    }
+}
+
+class DeviceKey
+{
+    const uint UiForbidden = 0x1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct DataBlob
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CryptProtectData(ref DataBlob input, string description, IntPtr entropy, IntPtr reserved, IntPtr prompt, uint flags, ref DataBlob output);
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    static extern bool CryptUnprotectData(ref DataBlob input, IntPtr description, IntPtr entropy, IntPtr reserved, IntPtr prompt, uint flags, ref DataBlob output);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr handle);
+
+    public static string TryTicket(string address, int port)
+    {
+        try { return ReadField(TicketJson(address, port), "bilet"); }
+        catch { return ""; }
+    }
+
+    public static string StatusJson()
+    {
+        byte[] seed = LoadOrCreate();
+        try
+        {
+            string publicKey = Convert.ToBase64String(Ed25519.PublicFromSeed(seed));
+            return "{\"acikAnahtar\":\"" + publicKey + "\",\"dosya\":\"" + Escape(KeyPath()) + "\"}";
+        }
+        finally { Array.Clear(seed, 0, seed.Length); }
+    }
+
+    public static string SignJson(string message)
+    {
+        byte[] seed = LoadOrCreate();
+        try
+        {
+            byte[] signature = Ed25519.Sign(seed, Encoding.UTF8.GetBytes(message ?? ""));
+            string publicKey = Convert.ToBase64String(Ed25519.PublicFromSeed(seed));
+            return "{\"acikAnahtar\":\"" + publicKey + "\",\"imza\":\"" + Convert.ToBase64String(signature) + "\"}";
+        }
+        finally { Array.Clear(seed, 0, seed.Length); }
+    }
+
+    public static string TicketJson(string address, int port)
+    {
+        byte[] seed = LoadOrCreate();
+        try
+        {
+            string publicKey = Convert.ToBase64String(Ed25519.PublicFromSeed(seed));
+            string challenge = HttpPost("http://" + address + ":" + port + "/api/terminal/soru", "{}");
+            string soruId = ReadField(challenge, "soruId");
+            string soru = ReadField(challenge, "soru");
+            if (soruId == "" || soru == "") throw new InvalidOperationException("soru");
+            string signature = Convert.ToBase64String(Ed25519.Sign(seed, Encoding.UTF8.GetBytes(soru)));
+            string body = "{\"soruId\":\"" + Escape(soruId) + "\",\"acikAnahtar\":\"" + publicKey + "\",\"imza\":\"" + signature + "\"}";
+            string answer = HttpPost("http://" + address + ":" + port + "/api/terminal/imza", body);
+            string ticket = ReadField(answer, "bilet");
+            if (ticket == "") throw new InvalidOperationException("bilet");
+            return "{\"bilet\":\"" + Escape(ticket) + "\",\"acikAnahtar\":\"" + publicKey + "\",\"lisans\":\"" + Escape(ReadField(answer, "lisans")) + "\"}";
+        }
+        finally { Array.Clear(seed, 0, seed.Length); }
+    }
+
+    static byte[] LoadOrCreate()
+    {
+        string path = KeyPath();
+        if (File.Exists(path)) return UnprotectFile(path);
+        byte[] seed = new byte[32];
+        using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) rng.GetBytes(seed);
+        string directory = Path.GetDirectoryName(path);
+        Directory.CreateDirectory(directory);
+        Limit(directory, true);
+        byte[] hidden = Protect(seed);
+        byte[] file = new byte[4 + hidden.Length];
+        file[0] = (byte)'V';
+        file[1] = (byte)'Y';
+        file[2] = (byte)'C';
+        file[3] = (byte)'1';
+        Buffer.BlockCopy(hidden, 0, file, 4, hidden.Length);
+        File.WriteAllBytes(path, file);
+        Limit(path, false);
+        return seed;
+    }
+
+    static byte[] UnprotectFile(string path)
+    {
+        byte[] file = File.ReadAllBytes(path);
+        if (file.Length < 5 || file[0] != (byte)'V' || file[1] != (byte)'Y' || file[2] != (byte)'C' || file[3] != (byte)'1')
+            throw new InvalidOperationException("cozulemedi");
+        byte[] hidden = new byte[file.Length - 4];
+        Buffer.BlockCopy(file, 4, hidden, 0, hidden.Length);
+        byte[] seed = Unprotect(hidden);
+        if (seed == null || seed.Length != 32) throw new InvalidOperationException("cozulemedi");
+        return seed;
+    }
+
+    static byte[] Protect(byte[] plain)
+    {
+        DataBlob input = Blob(plain);
+        DataBlob output = new DataBlob();
+        try
+        {
+            if (!CryptProtectData(ref input, "Veresiye", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, UiForbidden, ref output))
+                throw new InvalidOperationException("korunamadi");
+            byte[] hidden = new byte[output.cbData];
+            Marshal.Copy(output.pbData, hidden, 0, output.cbData);
+            return hidden;
+        }
+        finally
+        {
+            if (input.pbData != IntPtr.Zero) Marshal.FreeHGlobal(input.pbData);
+            if (output.pbData != IntPtr.Zero) LocalFree(output.pbData);
+        }
+    }
+
+    static byte[] Unprotect(byte[] hidden)
+    {
+        DataBlob input = Blob(hidden);
+        DataBlob output = new DataBlob();
+        try
+        {
+            if (!CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, UiForbidden, ref output))
+                return null;
+            byte[] plain = new byte[output.cbData];
+            Marshal.Copy(output.pbData, plain, 0, output.cbData);
+            return plain;
+        }
+        finally
+        {
+            if (input.pbData != IntPtr.Zero) Marshal.FreeHGlobal(input.pbData);
+            if (output.pbData != IntPtr.Zero) LocalFree(output.pbData);
+        }
+    }
+
+    static DataBlob Blob(byte[] bytes)
+    {
+        DataBlob blob = new DataBlob();
+        blob.cbData = bytes.Length;
+        blob.pbData = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, blob.pbData, bytes.Length);
+        return blob;
+    }
+
+    static void Limit(string path, bool directory)
+    {
+        SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+        SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        if (directory)
+        {
+            DirectoryInfo info = new DirectoryInfo(path);
+            DirectorySecurity security = info.GetAccessControl();
+            security.SetAccessRuleProtection(true, false);
+            AuthorizationRuleCollection current = security.GetAccessRules(true, false, typeof(SecurityIdentifier));
+            for (int i = current.Count - 1; i >= 0; i--) security.RemoveAccessRuleSpecific((FileSystemAccessRule)current[i]);
+            security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            info.SetAccessControl(security);
+            return;
+        }
+        FileInfo file = new FileInfo(path);
+        FileSecurity fileSecurity = file.GetAccessControl();
+        fileSecurity.SetAccessRuleProtection(true, false);
+        AuthorizationRuleCollection fileRules = fileSecurity.GetAccessRules(true, false, typeof(SecurityIdentifier));
+        for (int n = fileRules.Count - 1; n >= 0; n--) fileSecurity.RemoveAccessRuleSpecific((FileSystemAccessRule)fileRules[n]);
+        fileSecurity.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+        fileSecurity.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
+        file.SetAccessControl(fileSecurity);
+    }
+
+    static string KeyPath()
+    {
+        string over = Environment.GetEnvironmentVariable("VERESIYE_CIHAZ_DIR");
+        string directory = string.IsNullOrEmpty(over)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Veresiye")
+            : over;
+        return Path.Combine(directory, "cihaz.anahtar");
+    }
+
+    static string HttpPost(string url, string body)
+    {
+        HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+        request.Proxy = new WebProxy();
+        request.Timeout = 4000;
+        request.Method = "POST";
+        request.ContentType = "application/json";
+        byte[] bytes = Encoding.UTF8.GetBytes(body ?? "{}");
+        request.ContentLength = bytes.Length;
+        using (Stream stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
+        using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+        using (StreamReader reader = new StreamReader(response.GetResponseStream()))
+            return reader.ReadToEnd();
+    }
+
+    static string ReadField(string json, string key)
+    {
+        Match match = Regex.Match(json ?? "", "\"" + key + "\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+        return match.Success ? match.Groups[1].Value : "";
+    }
+
+    static string Escape(string value)
+    {
+        return (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 }

@@ -17,10 +17,13 @@ import {
   istanbulToday,
   monthStart,
   freshLaunch,
+  takeTicket,
   statementPreset,
   parseMoney,
   validPhone,
 } from "/format.js";
+
+let launchTicket = "";
 
 const state = {
   me: null,
@@ -120,11 +123,14 @@ function selectedMemberName() {
 }
 
 async function boot() {
+  const fromHash = takeTicket(location.hash);
+  if (fromHash) launchTicket = fromHash;
   const fresh = freshLaunch(location.search);
-  if (fresh) {
+  if (fresh || fromHash) {
     const url = new URL(location.href);
-    url.searchParams.delete("acilis");
-    history.replaceState(null, "", url.pathname + url.search + url.hash);
+    if (fresh) url.searchParams.delete("acilis");
+    url.hash = "";
+    history.replaceState(null, "", url.pathname + url.search);
   }
   let status;
   try {
@@ -207,8 +213,10 @@ function renderLogin() {
   $("#login-form").onsubmit = async (event) => {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(event.target));
+    if (launchTicket) body.bilet = launchTicket;
     try {
       await api("/api/login", { method: "POST", body });
+      launchTicket = "";
       localStorage.setItem("username", body.username);
       localStorage.setItem("machine", body.machine);
       await boot();
