@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { acceptDocument, auditHistory, emptyLicenseState, LicenseError, verifyEnvelope } from "../src/license.js";
+import { acceptDocument, auditHistory, emptyLicenseState, ledgerWriteAllowed, LicenseError, verifyEnvelope } from "../src/license.js";
 import { SELLER_PUBLIC_KEY } from "../src/license-public.js";
 import { signDocument, testKeyPair } from "./license-sign.js";
 
@@ -253,6 +253,33 @@ test("json boşluğu doğrulama sonucunu değiştirmez", () => {
   );
   const unknown = { belge: { ...envelope.belge, not: "fazla" }, imza: envelope.imza };
   assert.equal(fails(() => verifyEnvelope(unknown, pair.publicKey)).code, "alan");
+});
+
+function datedView(extra = {}) {
+  return {
+    mode: "gecerli",
+    cihazGuveni: true,
+    sure: "sureli",
+    bitis: "2026-11-16",
+    ...extra,
+  };
+}
+
+test("bitiş günü yazma açık, ertesi gün kapalı", () => {
+  assert.deepEqual(ledgerWriteAllowed(datedView(), "2026-11-16"), { yazma: true, neden: "" });
+  assert.deepEqual(ledgerWriteAllowed(datedView(), "2026-11-17"), { yazma: false, neden: "sure" });
+});
+
+test("süresiz lisans ve lisanssız kullanım yazmaya açık", () => {
+  assert.deepEqual(ledgerWriteAllowed(datedView({ sure: "suresiz", bitis: null }), "2026-11-17"), { yazma: true, neden: "" });
+  assert.deepEqual(ledgerWriteAllowed({ mode: "yok", cihazGuveni: false }, "2026-11-17"), { yazma: true, neden: "" });
+});
+
+test("salt okunur lisans ve bozuk bitiş yazmayı kapatır", () => {
+  assert.deepEqual(ledgerWriteAllowed({ mode: "salt-okunur", cihazGuveni: false, sure: "suresiz" }, "2026-11-16"), { yazma: false, neden: "guven" });
+  assert.deepEqual(ledgerWriteAllowed(datedView({ cihazGuveni: false }), "2026-11-16"), { yazma: false, neden: "guven" });
+  assert.deepEqual(ledgerWriteAllowed(datedView({ bitis: "2026-02-31" }), "2026-11-16"), { yazma: false, neden: "sure" });
+  assert.deepEqual(ledgerWriteAllowed(datedView({ bitis: null }), "2026-11-16"), { yazma: false, neden: "sure" });
 });
 
 test("gömülü açık anahtar test imzasını kabul etmez", () => {

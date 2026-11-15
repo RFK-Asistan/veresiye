@@ -10,6 +10,7 @@ import { assertRestoreSource, copyDatabaseFile, ensureBackupFolders, ensureBacku
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
+import { ledgerWriteAllowed } from "./license.js";
 import { fileAnchor, openLicenseStore } from "./license-store.js";
 import { SELLER_PUBLIC_KEY } from "./license-public.js";
 import { appendLog, programDataRoot, removeDatabaseSidecars, resolveLocations } from "./paths.js";
@@ -652,14 +653,31 @@ function customerOut(row) {
   return { ...row, phoneDisplay: formatPhone(row.phone) };
 }
 
-function licenseKey() {
-  const override = process.env.VERESIYE_LISANS_ANAHTAR;
+function liveLicensePath() {
   const data = path.resolve(DATA);
   const live = path.resolve(programDataRoot());
-  const onLive = process.platform === "win32"
-    ? data.toLowerCase().startsWith(`${live.toLowerCase()}${path.sep}`) || data.toLowerCase() === live.toLowerCase()
-    : data.startsWith(`${live}${path.sep}`) || data === live;
-  if (onLive || !process.env.VERESIYE_DATA || !override) return SELLER_PUBLIC_KEY;
+  if (process.platform === "win32") {
+    const left = data.toLowerCase();
+    const right = live.toLowerCase();
+    return left === right || left.startsWith(`${right}${path.sep}`);
+  }
+  return data === live || data.startsWith(`${live}${path.sep}`);
+}
+
+function licenseOverrideAllowed() {
+  return Boolean(process.env.VERESIYE_DATA) && !liveLicensePath();
+}
+
+function licenseKey() {
+  const override = process.env.VERESIYE_LISANS_ANAHTAR;
+  if (!licenseOverrideAllowed() || !override) return SELLER_PUBLIC_KEY;
+  return override;
+}
+
+function licenseToday() {
+  const today = istanbulToday();
+  const override = process.env.VERESIYE_LISANS_BUGUN;
+  if (!licenseOverrideAllowed() || !/^\d{4}-\d{2}-\d{2}$/.test(String(override || ""))) return today;
   return override;
 }
 
@@ -683,6 +701,14 @@ function loadSeats() {
 }
 
 const seats = loadSeats();
+
+function licenseDecision() {
+  return ledgerWriteAllowed(seats.view(), licenseToday());
+}
+
+function assertLedgerWrite() {
+  if (!licenseDecision().yazma) throw new HttpError(403, "Lisans süresi doldu. Kayıt alınmıyor.");
+}
 
 const terminalGate = createTerminalGate({
   lisans() {
@@ -728,6 +754,7 @@ const routes = [
   }],
   ["POST", "/api/setup", async (req) => {
     if (dbx.countUsers(db) > 0) throw new HttpError(409, "Kurulum zaten yapılmış.");
+    assertLedgerWrite();
     const body = await readBody(req);
     const displayName = cleanName(body.displayName);
     const username = String(body.username || "").trim();
@@ -831,12 +858,13 @@ const routes = [
     return { status: 200, headers: { "Set-Cookie": clearCookie() }, body: { ok: true } };
   }],
   ["GET", "/api/me", (req) => {
+    const lisans = licenseDecision();
     const session = sessionOf(req);
-    if (!session) return { user: null };
+    if (!session) return { user: null, lisans };
     const desk = machineList().find((item) => item.name === session.machine);
-    if (!desk || !desk.active) return { user: null };
-    if (session.role !== "owner" && machineUsers()[session.machine] !== session.id) return { user: null };
-    return { user: publicUser(session) };
+    if (!desk || !desk.active) return { user: null, lisans };
+    if (session.role !== "owner" && machineUsers()[session.machine] !== session.id) return { user: null, lisans };
+    return { user: publicUser(session), lisans };
   }],
   ["GET", "/api/home", (req) => {
     const session = requireUser(req);
@@ -864,6 +892,7 @@ const routes = [
   }],
   ["POST", "/api/customers", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const holdMs = Number(process.env.VERESIYE_WRITE_HOLD_MS || 0);
     if (holdMs > 0) await new Promise((resolve) => setTimeout(resolve, holdMs));
     const body = await readBody(req);
@@ -913,6 +942,7 @@ const routes = [
   }],
   ["PATCH", "/api/customers/", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const id = Number(req.params.id);
     const current = dbx.getCustomerRow(db, id);
     if (!current) throw new HttpError(404, "Hasta bulunamadı.");
@@ -963,6 +993,7 @@ const routes = [
   }],
   ["POST", "/api/customers/members", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const customerId = Number(req.params.id);
     const customer = dbx.getCustomerRow(db, customerId);
     if (!customer) throw new HttpError(404, "Hasta bulunamadı.");
@@ -990,6 +1021,7 @@ const routes = [
   }],
   ["POST", "/api/templates", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const label = String(body.label || "").replace(/\s+/g, " ").trim();
     if (label.length < 2 || label.length > 80) throw new HttpError(400, "Kalıp en az 2 karakter olmalı.");
@@ -1009,6 +1041,7 @@ const routes = [
   }],
   ["DELETE", "/api/templates/", (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     const template = dbx.listTemplates(db).find((item) => item.id === Number(req.params.id));
     dbx.hideTemplate(db, Number(req.params.id));
     if (template) {
@@ -1024,6 +1057,7 @@ const routes = [
   }],
   ["POST", "/api/veresiye", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const customer = dbx.getCustomerRow(db, Number(body.customerId));
     if (!customer) throw new HttpError(404, "Hasta seçin.");
@@ -1077,6 +1111,7 @@ const routes = [
   }],
   ["POST", "/api/tahsilat", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const customer = dbx.getCustomerRow(db, Number(body.customerId));
     if (!customer) throw new HttpError(404, "Hasta seçin.");
@@ -1185,6 +1220,7 @@ const routes = [
   }],
   ["POST", "/api/movements/change", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const movement = dbx.getMovement(db, Number(body.id));
     if (!movement) throw new HttpError(404, "Kayıt bulunamadı.");
@@ -1218,6 +1254,7 @@ const routes = [
   }],
   ["POST", "/api/requests/resolve", async (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     checkActionPassword(body.actionPassword);
     const approve = body.decision === "approve";
@@ -1319,6 +1356,7 @@ const routes = [
   }],
   ["POST", "/api/reminders/hide", (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     dbx.hideReminder(db, session.machine, istanbulToday());
     return { ok: true };
   }],
@@ -1338,6 +1376,7 @@ const routes = [
   }],
   ["POST", "/api/task-reminders", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const note = taskNote(body.note);
     const remindAt = taskStamp(body);
@@ -1353,6 +1392,7 @@ const routes = [
   }],
   ["POST", "/api/task-reminders/update", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const current = dbx.getTaskReminder(db, Number(body.id), session.id);
     if (!current) throw new HttpError(404, "Hatırlatma bulunamadı.");
@@ -1371,6 +1411,7 @@ const routes = [
   }],
   ["POST", "/api/task-reminders/delete", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const current = dbx.getTaskReminder(db, Number(body.id), session.id);
     if (!current) throw new HttpError(404, "Hatırlatma bulunamadı.");
@@ -1379,11 +1420,13 @@ const routes = [
   }],
   ["POST", "/api/task-reminders/silence", (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     dbx.silenceDueTasks(db, session.id, istanbulMinuteStamp(), nowIso());
     return { ok: true };
   }],
   ["POST", "/api/password", async (req) => {
     const session = requireUser(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     const user = dbx.findUser(db, session.id);
     const current = String(body.currentPassword || "");
@@ -1430,6 +1473,7 @@ const routes = [
   }],
   ["POST", "/api/machines", async (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     if (session.machine !== ownerDeskName()) throw new HttpError(403, "Bu işlem ana makinadan yapılır.");
     const body = await readBody(req);
     checkActionPassword(body.actionPassword);
@@ -1510,6 +1554,7 @@ const routes = [
   }],
   ["POST", "/api/staff", async (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     checkActionPassword(body.actionPassword);
     const displayName = cleanName(body.displayName);
@@ -1537,6 +1582,7 @@ const routes = [
   }],
   ["POST", "/api/staff/password", async (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     if (session.machine !== ownerDeskName()) throw new HttpError(403, "Şifre sıfırlama ana makinadan yapılır.");
     const body = await readBody(req);
     checkActionPassword(body.actionPassword);
@@ -1556,6 +1602,7 @@ const routes = [
   }],
   ["POST", "/api/staff/active", async (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     const body = await readBody(req);
     checkActionPassword(body.actionPassword);
     const user = dbx.findUser(db, Number(body.id));
@@ -1571,6 +1618,7 @@ const routes = [
   }],
   ["POST", "/api/backup", async (req) => {
     const session = requireOwner(req);
+    assertLedgerWrite();
     if (shuttingDown) throw new HttpError(503, "Sunucu kapanıyor.");
     if (maintenance) throw new HttpError(503, "Geri yükleme sürüyor. Yeni kayıt alınmıyor.");
     if (backupBusy) throw new HttpError(409, "Yedek şu an alınıyor.");
@@ -1647,6 +1695,7 @@ function restoreFailureText(error) {
 
 async function runRestore(req) {
   const session = requireOwner(req);
+  assertLedgerWrite();
   const body = await readBody(req);
   checkActionPassword(body.actionPassword);
   let sourceFile = "";
