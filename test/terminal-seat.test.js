@@ -228,3 +228,102 @@ test("geçerli lisansta terminal bileti koltuk bağlar, ana makine bağlamaz", a
     if (child.exitCode === null) child.kill();
   }
 });
+
+test("silinen veya sahte güncel iptal satırı imzalı geçmişten kurulur", async () => {
+  const { root, keys, seats } = harness(1);
+  const holder = device();
+  const outsider = device();
+  const id = deviceIdFromKey(holder.anahtar);
+  await seats.claim(holder.anahtar, "ECZANE0001");
+  await seats.applyDocument(signDocument({
+    tur: "iptal", numara: "ECZANE0001", sira: 2, sure: "suresiz", koltuk: 1, ozet: OZET, eskiCihaz: id, koltukNo: 1,
+  }, keys.privateKey));
+  const seatFile = path.join(root, "cihaz.koltuk");
+  const nesilFile = path.join(root, "cihaz.nesil");
+  const removed = readSeatFile(root);
+  removed.koltuklar = [];
+  fs.writeFileSync(seatFile, JSON.stringify(removed));
+  await seats.reconcile();
+  let stored = readSeatFile(root);
+  assert.equal(stored.koltuklar.length, 1);
+  assert.equal(stored.koltuklar[0].no, 1);
+  assert.equal(stored.koltuklar[0].durum, "iptal");
+  assert.equal(stored.koltuklar[0].cihaz, id);
+  assert.equal(stored.gecmis.filter((item) => item.durum === "iptal").length, 1);
+  const nesil = fs.readFileSync(nesilFile, "utf8");
+  await seats.reconcile();
+  assert.equal(fs.readFileSync(nesilFile, "utf8"), nesil);
+  assert.equal(readSeatFile(root).gecmis.filter((item) => item.durum === "iptal").length, 1);
+  await assert.rejects(seats.claim(holder.anahtar, "ECZANE0001"), (error) => error.code === "iptal");
+  await assert.rejects(seats.claim(outsider.anahtar, "ECZANE0001"), (error) => error.code === "koltuk");
+  const current = readSeatFile(root);
+  const forgedNesil = current.nesil + 5;
+  fs.writeFileSync(seatFile, JSON.stringify({
+    ...current,
+    sira: current.sira,
+    nesil: forgedNesil,
+    koltuklar: [{ no: 1, cihaz: id, anahtar: holder.anahtar, durum: "acik" }],
+    gecmis: [],
+  }));
+  fs.writeFileSync(nesilFile, `${forgedNesil}\n`);
+  await seats.reconcile();
+  stored = readSeatFile(root);
+  assert.equal(stored.koltuklar.length, 1);
+  assert.equal(stored.koltuklar[0].no, 1);
+  assert.equal(stored.koltuklar[0].durum, "iptal");
+  assert.equal(stored.koltuklar[0].cihaz, id);
+  await assert.rejects(seats.claim(holder.anahtar, "ECZANE0001"), (error) => error.code === "iptal");
+  await assert.rejects(seats.claim(device().anahtar, "ECZANE0001"), (error) => error.code === "koltuk");
+});
+
+test("silinen veya sahte güncel devir satırı imzalı geçmişten kurulur", async () => {
+  const { root, keys, seats } = harness(1);
+  const holder = device();
+  const next = device();
+  const outsider = device();
+  const oldId = deviceIdFromKey(holder.anahtar);
+  const nextId = deviceIdFromKey(next.anahtar);
+  await seats.claim(holder.anahtar, "ECZANE0001");
+  await seats.applyDocument(signDocument({
+    tur: "devir", numara: "ECZANE0001", sira: 2, sure: "suresiz", koltuk: 1, ozet: OZET,
+    eskiCihaz: oldId, yeniCihaz: nextId, koltukNo: 1,
+  }, keys.privateKey));
+  const seatFile = path.join(root, "cihaz.koltuk");
+  const nesilFile = path.join(root, "cihaz.nesil");
+  const removed = readSeatFile(root);
+  removed.koltuklar = [];
+  fs.writeFileSync(seatFile, JSON.stringify(removed));
+  await seats.reconcile();
+  let stored = readSeatFile(root);
+  assert.equal(stored.koltuklar.length, 1);
+  assert.equal(stored.koltuklar[0].no, 1);
+  assert.equal(stored.koltuklar[0].durum, "bekleyen");
+  assert.equal(stored.koltuklar[0].cihaz, nextId);
+  assert.equal(stored.gecmis.filter((item) => item.durum === "devir").length, 1);
+  const nesil = fs.readFileSync(nesilFile, "utf8");
+  await seats.reconcile();
+  assert.equal(fs.readFileSync(nesilFile, "utf8"), nesil);
+  assert.equal(readSeatFile(root).gecmis.filter((item) => item.durum === "devir").length, 1);
+  await assert.rejects(seats.claim(holder.anahtar, "ECZANE0001"), (error) => error.code === "iptal");
+  await assert.rejects(seats.claim(outsider.anahtar, "ECZANE0001"), (error) => error.code === "koltuk");
+  const current = readSeatFile(root);
+  const forgedNesil = current.nesil + 5;
+  fs.writeFileSync(seatFile, JSON.stringify({
+    ...current,
+    nesil: forgedNesil,
+    koltuklar: [{ no: 1, cihaz: oldId, anahtar: holder.anahtar, durum: "acik" }],
+    gecmis: [],
+  }));
+  fs.writeFileSync(nesilFile, `${forgedNesil}\n`);
+  await seats.reconcile();
+  stored = readSeatFile(root);
+  assert.equal(stored.koltuklar.length, 1);
+  assert.equal(stored.koltuklar[0].no, 1);
+  assert.equal(stored.koltuklar[0].durum, "bekleyen");
+  assert.equal(stored.koltuklar[0].cihaz, nextId);
+  await assert.rejects(seats.claim(holder.anahtar, "ECZANE0001"), (error) => error.code === "iptal");
+  await assert.rejects(seats.claim(device().anahtar, "ECZANE0001"), (error) => error.code === "koltuk");
+  const bound = await seats.claim(next.anahtar, "ECZANE0001");
+  assert.equal(bound.no, 1);
+  assert.equal(readSeatFile(root).koltuklar[0].anahtar, next.anahtar);
+});

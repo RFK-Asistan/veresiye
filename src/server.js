@@ -10,12 +10,12 @@ import { assertRestoreSource, copyDatabaseFile, ensureBackupFolders, ensureBacku
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
-import { ledgerWriteAllowed } from "./license.js";
+import { ledgerWriteAllowed, LicenseError } from "./license.js";
 import { fileAnchor, openLicenseStore } from "./license-store.js";
 import { SELLER_PUBLIC_KEY } from "./license-public.js";
 import { appendLog, programDataRoot, removeDatabaseSidecars, resolveLocations } from "./paths.js";
 import { createTerminalGate } from "./terminal-device.js";
-import { openSeatStore } from "./terminal-seat.js";
+import { openSeatStore, SeatError } from "./terminal-seat.js";
 import { APP_VERSION, SCHEMA_VERSION } from "./version.js";
 import {
   REASONS,
@@ -856,6 +856,35 @@ const routes = [
     const token = cookieToken(req);
     if (token) dbx.deleteSession(db, token);
     return { status: 200, headers: { "Set-Cookie": clearCookie() }, body: { ok: true } };
+  }],
+  ["POST", "/api/lisans/belge", async (req) => {
+    const session = requireOwner(req);
+    if (session.machine !== ownerDeskName()) throw new HttpError(403, "Bu işlem ana makinadan yapılır.");
+    const body = await readBody(req);
+    const tur = body?.belge?.tur;
+    if (tur !== "yenileme" && tur !== "iptal" && tur !== "devir") {
+      throw new HttpError(400, "Bu belge türü bu uçtan işlenemez.");
+    }
+    try {
+      const view = await seats.applyDocument(body);
+      return {
+        ok: true,
+        numara: view.numara,
+        sira: view.sira,
+        sure: view.sure,
+        bitis: view.bitis,
+        koltuk: view.koltuk,
+        iptaller: view.iptaller,
+      };
+    } catch (error) {
+      if (error instanceof LicenseError) {
+        if (error.code === "imza") throw new HttpError(400, "Lisans belgesinin imzası geçersiz.");
+        if (error.code === "sira") throw new HttpError(400, "Belge sıra numarası eski.");
+        throw new HttpError(400, error.message);
+      }
+      if (error instanceof SeatError) throw new HttpError(400, error.message);
+      throw error;
+    }
   }],
   ["GET", "/api/me", (req) => {
     const lisans = licenseDecision();

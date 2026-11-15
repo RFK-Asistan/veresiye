@@ -126,6 +126,23 @@ export function openLicenseStore({ file, anchor, publicKey, writeFile, replaceFi
       commit(next);
       return publicView(store);
     },
+    preview(envelope) {
+      if (store.locked || store.view.mode === "salt-okunur") {
+        throw new LicenseError("kilit", "Lisans durumu salt okunur.");
+      }
+      const base = store.view.mode === "yok" ? emptyLicenseState() : store.trusted;
+      const next = acceptDocument(base, envelope, publicKey);
+      if (store.view.etkinSira > 0 && next.sira <= store.view.etkinSira) {
+        throw new LicenseError("sira", "Belge sıra numarası eski.");
+      }
+      return next;
+    },
+    events() {
+      if (store.locked || !store.trusted) return [];
+      return store.trusted.gecmis
+        .filter((item) => item?.belge && (item.belge.tur === "iptal" || item.belge.tur === "devir"))
+        .map((item) => ({ ...item.belge }));
+    },
     recover(paket) {
       if (store.locked) throw new LicenseError("kilit", "Lisans durumu salt okunur.");
       let next;
@@ -180,7 +197,10 @@ export function openLicenseStore({ file, anchor, publicKey, writeFile, replaceFi
 export function revokedDevices(state) {
   const list = [];
   for (const item of state?.gecmis || []) {
-    if (item.belge?.tur === "cihaz" && !list.includes(item.belge.eskiCihaz)) list.push(item.belge.eskiCihaz);
+    const tur = item.belge?.tur;
+    if ((tur === "cihaz" || tur === "iptal" || tur === "devir") && item.belge.eskiCihaz && !list.includes(item.belge.eskiCihaz)) {
+      list.push(item.belge.eskiCihaz);
+    }
   }
   return list;
 }

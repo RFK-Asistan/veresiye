@@ -2,8 +2,8 @@ import { createPublicKey, verify } from "node:crypto";
 import { SELLER_PUBLIC_KEY } from "./license-public.js";
 
 const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
-const FIELD_ORDER = ["tur", "numara", "sira", "sure", "bitis", "koltuk", "ozet", "eskiCihaz", "yeniAnahtar"];
-const TYPES = new Set(["ana", "kota", "yenileme", "aktarim", "cihaz"]);
+const FIELD_ORDER = ["tur", "numara", "sira", "sure", "bitis", "koltuk", "ozet", "eskiCihaz", "yeniAnahtar", "koltukNo", "yeniCihaz"];
+const TYPES = new Set(["ana", "kota", "yenileme", "aktarim", "cihaz", "iptal", "devir"]);
 
 export class LicenseError extends Error {
   constructor(code, message) {
@@ -130,8 +130,26 @@ function applyRules(state, belge) {
     sameTerm(state, belge);
     sameSeats(state, belge);
     sameFingerprint(state, belge);
+  } else if (belge.tur === "iptal" || belge.tur === "devir") {
+    sameTerm(state, belge);
+    sameSeats(state, belge);
+    sameFingerprint(state, belge);
+    const closed = revokedIds(state);
+    if (closed.includes(belge.eskiCihaz)) throw new LicenseError("cihaz", "Bu cihazın koltuğu kapatılmış.");
+    if (belge.tur === "devir" && closed.includes(belge.yeniCihaz)) throw new LicenseError("cihaz", "Yeni cihazın kaydı kapalı.");
   }
   return viewOf(state, belge);
+}
+
+function revokedIds(state) {
+  const list = [];
+  for (const item of state.gecmis) {
+    const belge = item?.belge;
+    if (!belge?.eskiCihaz) continue;
+    if (belge.tur !== "cihaz" && belge.tur !== "iptal" && belge.tur !== "devir") continue;
+    if (!list.includes(belge.eskiCihaz)) list.push(belge.eskiCihaz);
+  }
+  return list;
 }
 
 function viewOf(state, belge) {
@@ -195,6 +213,18 @@ function normalizeBelge(envelope) {
     normalized.yeniAnahtar = deviceKey(belge.yeniAnahtar);
     if (normalized.eskiCihaz === normalized.ozet) throw new LicenseError("cihaz", "Cihaz kimliği ana makine özeti olamaz.");
   }
+  if (tur === "iptal" || tur === "devir") {
+    normalized.eskiCihaz = fingerprint(belge.eskiCihaz);
+    normalized.koltukNo = wholeNumber(belge.koltukNo, 1, 999, "koltuk");
+    if (normalized.eskiCihaz === normalized.ozet) throw new LicenseError("cihaz", "Cihaz kimliği ana makine özeti olamaz.");
+    if (normalized.koltukNo > normalized.koltuk) throw new LicenseError("koltuk", "Koltuk numarası kotanın dışında.");
+  }
+  if (tur === "devir") {
+    normalized.yeniCihaz = fingerprint(belge.yeniCihaz);
+    if (normalized.yeniCihaz === normalized.eskiCihaz || normalized.yeniCihaz === normalized.ozet) {
+      throw new LicenseError("cihaz", "Yeni cihaz kimliği geçersiz.");
+    }
+  }
   return normalized;
 }
 
@@ -205,6 +235,11 @@ function allowedFields(tur, belge) {
     fields.add("eskiCihaz");
     fields.add("yeniAnahtar");
   }
+  if (tur === "iptal" || tur === "devir") {
+    fields.add("eskiCihaz");
+    fields.add("koltukNo");
+  }
+  if (tur === "devir") fields.add("yeniCihaz");
   return fields;
 }
 
