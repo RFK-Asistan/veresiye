@@ -272,3 +272,79 @@ test("lisanssız kullanım yazmaya devam eder", async () => {
     await stop(child);
   }
 });
+
+test("süresiz lisans ana makineden müşteri ve veresiye yazar", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-suresiz-"));
+  const keys = testKeyPair();
+  const license = openLicenseStore({
+    file: path.join(root, "lisans.durum"),
+    anchor: fileAnchor(path.join(root, "lisans.sira")),
+    publicKey: keys.publicKey,
+  });
+  license.accept(signDocument({
+    tur: "ana",
+    numara: "ECZANE0001",
+    sira: 1,
+    sure: "suresiz",
+    koltuk: 1,
+    ozet: OZET,
+  }, keys.privateKey));
+  const view = license.reload();
+  assert.equal(view.mode, "gecerli");
+  assert.equal(view.cihazGuveni, true);
+  assert.equal(view.sure, "suresiz");
+  assert.equal(view.bitis, null);
+  const { child, ready } = startServer(8865, 8866, root, {
+    VERESIYE_LISANS_ANAHTAR: keys.publicKey,
+  });
+  const call = async (urlPath, options = {}) => {
+    const response = await fetch(`http://127.0.0.1:8865${urlPath}`, {
+      method: options.method || "GET",
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.cookie ? { Cookie: options.cookie } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+    const setCookie = response.headers.getSetCookie?.() || [];
+    return {
+      status: response.status,
+      data: await response.json(),
+      cookie: setCookie[0]?.split(";")[0] || options.cookie,
+    };
+  };
+  try {
+    await ready;
+    const setup = await call("/api/setup", {
+      method: "POST",
+      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+    });
+    assert.equal(setup.status, 200);
+    const patient = await call("/api/customers", {
+      method: "POST",
+      cookie: setup.cookie,
+      body: { name: "Cemal Can", phone: "5321112256", note: "" },
+    });
+    assert.equal(patient.status, 200);
+    assert.equal(patient.data.name, "Cemal Can");
+    const debt = await call("/api/veresiye", {
+      method: "POST",
+      cookie: setup.cookie,
+      body: {
+        customerId: patient.data.id,
+        content: "ELDEN",
+        amount: "40",
+        rounded: "40",
+        remindDays: 0,
+        requestId: "suresiz-kayit-1",
+      },
+    });
+    assert.equal(debt.status, 200);
+    const card = await call(`/api/customers/${patient.data.id}`, { cookie: setup.cookie });
+    assert.equal(card.status, 200);
+    assert.equal(card.data.movements.length, 1);
+    assert.equal(card.data.customer.balance, debt.data.balance);
+  } finally {
+    await stop(child);
+  }
+});
