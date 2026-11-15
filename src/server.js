@@ -10,8 +10,11 @@ import { assertRestoreSource, copyDatabaseFile, ensureBackupFolders, ensureBacku
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
-import { appendLog, removeDatabaseSidecars, resolveLocations } from "./paths.js";
+import { fileAnchor, openLicenseStore } from "./license-store.js";
+import { SELLER_PUBLIC_KEY } from "./license-public.js";
+import { appendLog, programDataRoot, removeDatabaseSidecars, resolveLocations } from "./paths.js";
 import { createTerminalGate } from "./terminal-device.js";
+import { openSeatStore } from "./terminal-seat.js";
 import { APP_VERSION, SCHEMA_VERSION } from "./version.js";
 import {
   REASONS,
@@ -649,8 +652,42 @@ function customerOut(row) {
   return { ...row, phoneDisplay: formatPhone(row.phone) };
 }
 
+function licenseKey() {
+  const override = process.env.VERESIYE_LISANS_ANAHTAR;
+  const data = path.resolve(DATA);
+  const live = path.resolve(programDataRoot());
+  const onLive = process.platform === "win32"
+    ? data.toLowerCase().startsWith(`${live.toLowerCase()}${path.sep}`) || data.toLowerCase() === live.toLowerCase()
+    : data.startsWith(`${live}${path.sep}`) || data === live;
+  if (onLive || !process.env.VERESIYE_DATA || !override) return SELLER_PUBLIC_KEY;
+  return override;
+}
+
+function loadSeats() {
+  const dir = path.dirname(DATA);
+  try {
+    const license = openLicenseStore({
+      file: path.join(dir, "lisans.durum"),
+      anchor: fileAnchor(path.join(dir, "lisans.sira")),
+      publicKey: licenseKey(),
+    });
+    return openSeatStore({
+      license,
+      file: path.join(dir, "cihaz.koltuk"),
+      nesil: path.join(dir, "cihaz.nesil"),
+    });
+  } catch (error) {
+    if (error?.code === "yol") return openSeatStore({ license: null });
+    throw error;
+  }
+}
+
+const seats = loadSeats();
+
 const terminalGate = createTerminalGate({
   lisans() {
+    const view = seats.view();
+    if (view.mode === "gecerli" && view.numara) return view.numara;
     return settings().get("lisans_numarasi") || "";
   },
 });
@@ -736,21 +773,56 @@ const routes = [
       throw new HttpError(401, "Kullanıcı adı veya şifre hatalı.");
     }
     assertMachineAccess(user, machine);
-    if (body.bilet) {
-      try {
-        terminalGate.consume(String(body.bilet));
-      } catch {
-        throw new HttpError(401, "Bilet geçersiz.");
+    if (desk.ownerDesk) {
+      if (body.bilet) {
+        try {
+          terminalGate.consume(String(body.bilet));
+        } catch {
+          throw new HttpError(401, "Bilet geçersiz.");
+        }
+      }
+    } else {
+      const policy = seats.policy();
+      if (policy === "red") throw new HttpError(401, "Terminal kaydı güvenilir değil.");
+      if (policy === "zorunlu") {
+        if (!body.bilet) throw new HttpError(401, "Terminal bileti gerekli.");
+        let device;
+        try {
+          device = terminalGate.consume(String(body.bilet));
+        } catch {
+          throw new HttpError(401, "Bilet geçersiz.");
+        }
+        try {
+          await seats.claim(device.cihaz, device.lisans);
+        } catch (error) {
+          if (error.code === "koltuk") throw new HttpError(401, "Boş terminal koltuğu yok.");
+          if (error.code === "iptal") throw new HttpError(401, "Bu cihazın koltuğu kapatılmış.");
+          throw new HttpError(401, "Terminal kaydı güvenilir değil.");
+        }
+      } else if (body.bilet) {
+        try {
+          terminalGate.consume(String(body.bilet));
+        } catch {
+          throw new HttpError(401, "Bilet geçersiz.");
+        }
       }
     }
     const token = newToken();
-    dbx.createSession(db, {
+    const session = {
       token,
       userId: user.id,
       machine,
       createdAt: nowIso(),
       expiresAt: new Date(Date.now() + SESSION_MS).toISOString(),
-    });
+    };
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      dbx.createSession(db, session);
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* işlem zaten kapandı */ }
+      throw error;
+    }
     return { status: 200, headers: { "Set-Cookie": cookie(token) }, body: { ok: true } };
   }],
   ["POST", "/api/logout", (req, res) => {

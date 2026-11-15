@@ -40,7 +40,7 @@ function compileHelper(dir) {
 function runHelper(helper, args, env) {
   return spawnSync(helper, args, {
     encoding: "utf8",
-    timeout: 20000,
+    timeout: 40000,
     env: { ...process.env, ...env },
   });
 }

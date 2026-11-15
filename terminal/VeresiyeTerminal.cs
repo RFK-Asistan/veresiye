@@ -613,7 +613,7 @@ class DeviceKey
     {
         HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
         request.Proxy = new WebProxy();
-        request.Timeout = 4000;
+        request.Timeout = 15000;
         request.Method = "POST";
         request.ContentType = "application/json";
         byte[] bytes = Encoding.UTF8.GetBytes(body ?? "{}");

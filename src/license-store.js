@@ -300,6 +300,11 @@ function lockedView(view, neden) {
   };
 }
 
+export function writeDurableFile(file, text, replaceFile) {
+  refuseLiveLicensePath(file);
+  writeAtomic(file, text, replaceFile);
+}
+
 function writeAtomic(file, text, replaceFile) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.yeni`;
