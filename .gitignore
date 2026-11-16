@@ -15,6 +15,7 @@ kurulum/cikti/
 
 tmp/
 temp/
+_exa_probe/
 *.tmp
 *.temp
 

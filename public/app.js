@@ -238,8 +238,9 @@ function renderShell() {
         <button class="navbtn tiny" data-act="change-password" type="button">Şifre değiştir</button>
         <button class="navbtn" data-act="logout" type="button">↩ Çıkış</button>
       </aside>
-      <main>${linkBar()}<div id="alarm-bar" hidden></div><div id="view"></div></main>
+      <main>${linkBar()}<div id="view"></div></main>
     </div>
+    <div id="alarm-overlay" class="alarm-overlay" hidden></div>
     <div id="modal-root"></div>`;
 }
 
@@ -365,19 +366,23 @@ function ekstreView() {
   const slice = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
   const remind = addDaysYmd(istanbulToday(), 30);
   const note = customer.note ? `Hatırlatma: ${customer.note}` : "";
+  const phoneOk = validPhone(customer.phone);
+  const phoneText = phoneOk ? customer.phoneDisplay : "Telefon yok";
   return `
     <div class="name-line">
       <button class="btn slim" type="button" data-act="back">Geri</button>
       <div class="name-cell" title="${esc(note)}">
         <strong>${esc(customer.name)}</strong>
-        <span class="phone-inline">${esc(customer.phoneDisplay)}</span>
+        <span class="phone-inline">${esc(phoneText)}</span>
         <button class="plus" type="button" data-act="add-member-form" title="Yakın ekle">+</button>
       </div>
       <div class="balance ${customer.balance === 0 ? "zero" : ""}" data-balance>${money(customer.balance)} TL</div>
+      <button class="btn slim" type="button" data-act="edit-patient">Hasta Düzelt</button>
       <button class="btn slim debt ${state.sheet === "veresiye" ? "on" : ""}" type="button" data-act="sheet" data-sheet="veresiye">Yeni veresiye</button>
       <button class="btn slim collect ${state.sheet === "tahsilat" ? "on" : ""}" type="button" data-act="sheet" data-sheet="tahsilat">Tahsilat yap</button>
       <button class="btn slim sheet" type="button" data-act="print-statement">Ekstre Yazdır</button>
     </div>
+    ${phoneOk ? "" : `<p class="muted phone-hint">Telefon kayıtlı değil. İşleme devam edebilirsiniz; isterseniz Hasta Düzelt ile ekleyin.</p>`}
     <div class="chips">
       ${customer.family.map((member) => `<span class="chip">${esc(member.relation)}: ${esc(member.name)}</span>`).join("")}
     </div>
@@ -486,11 +491,17 @@ function customerButtons(customers, query = "") {
 function cardHtml(data) {
   const customer = data.customer;
   const balance = customer.balance;
+  const phoneOk = validPhone(customer.phone);
+  const phoneText = phoneOk ? customer.phoneDisplay : "Telefon yok";
   return `
     <div class="panel">
       <div class="page-head">
-        <div><h2>${esc(customer.name)}</h2><div>${esc(customer.phoneDisplay)}</div></div>
+        <div><h2>${esc(customer.name)}</h2><div>${esc(phoneText)}</div></div>
         <div class="balance ${balance === 0 ? "zero" : ""}">${money(balance)} TL</div>
+      </div>
+      ${phoneOk ? "" : `<p class="muted phone-hint">Telefon kayıtlı değil. İsterseniz Hasta Düzelt ile ekleyebilirsiniz.</p>`}
+      <div class="toolbar">
+        <button class="btn" type="button" data-act="edit-patient">Hasta Düzelt</button>
       </div>
       <label><span>Hatırlatma notu</span>
         <input id="note" value="${esc(customer.note)}" placeholder="örnek: mahalle bakkalı">
@@ -988,7 +999,7 @@ async function taskView() {
         <label><span>Dakika</span>${taskSelect("task-minute", Array.from({ length: 60 }, (_, index) => ({ value: index, label: String(index).padStart(2, "0") })), Number(minute || 0))}</label>
       </div>
       <label><span>Not</span><textarea id="task-note" rows="3" placeholder="Yapılacak iş">${esc(edit?.note || "")}</textarea></label>
-      <label class="checkline"><input id="task-alarm" type="checkbox" ${edit?.alarm ? "checked" : ""}> Alarm kur</label>
+      <label class="checkline"><input id="task-alarm" type="checkbox" ${edit ? (edit.alarm ? "checked" : "") : "checked"}> Alarm kur</label>
       <p class="lbl">Alarm sesi</p>
       <div class="choices">
         ${ALARM_SOUNDS.map((sound) => `<button type="button" class="choice ${sound.id === selectedSound().id ? "active" : ""}" data-act="pick-alarm" data-sound="${sound.id}">${esc(sound.label)}</button>`).join("")}
@@ -1044,28 +1055,71 @@ async function saveTask() {
 }
 
 const ALARM_SOUNDS = [
-  { id: "zil", label: "Zil", gap: 900 },
-  { id: "can", label: "Çan", gap: 1400 },
-  { id: "siren", label: "Siren", gap: 1200 },
-  { id: "nobet", label: "Nöbetçi", gap: 1100 },
-  { id: "kapi", label: "Kapı zili", gap: 1600 },
+  { id: "zil", label: "Zil", gap: 900, file: "/sounds/zil.wav" },
+  { id: "can", label: "Çan", gap: 1400, file: "/sounds/can.wav" },
+  { id: "siren", label: "Siren", gap: 1200, file: "/sounds/siren.wav" },
+  { id: "nobet", label: "Nöbetçi", gap: 1100, file: "/sounds/nobet.wav" },
+  { id: "kapi", label: "Kapı zili", gap: 1600, file: "/sounds/kapi.wav" },
 ];
 
 let alarmTimer = 0;
 let previewTimer = 0;
 let alarmCtx = null;
 let alarmOn = false;
+let alarmBlocked = false;
+let alarmNotes = [];
+let alarmPlayers = new Map();
 let taskTimer = 0;
+let alarmUnlockBound = false;
 
 function selectedSound() {
   const id = localStorage.getItem(`veresiye-alarm-sound-${state.me?.id || ""}`) || "zil";
   return ALARM_SOUNDS.find((sound) => sound.id === id) || ALARM_SOUNDS[0];
 }
 
-function ensureAlarmContext() {
-  if (!alarmCtx) alarmCtx = new AudioContext();
-  if (alarmCtx.state === "suspended") alarmCtx.resume();
+function alarmAudio(sound) {
+  let player = alarmPlayers.get(sound.id);
+  if (!player) {
+    player = new Audio(sound.file);
+    player.preload = "auto";
+    alarmPlayers.set(sound.id, player);
+  }
+  return player;
+}
+
+async function ensureAlarmContext() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!alarmCtx) alarmCtx = new AC();
+  if (alarmCtx.state === "suspended") {
+    try { await alarmCtx.resume(); } catch { /* tarayıcı engeli */ }
+  }
   return alarmCtx;
+}
+
+async function unlockAlarmAudio() {
+  await ensureAlarmContext();
+  // Sessiz bir oynatma denemesi tarayıcı ses kilidini açar.
+  try {
+    const probe = alarmAudio(selectedSound());
+    probe.muted = true;
+    probe.currentTime = 0;
+    await probe.play();
+    probe.pause();
+    probe.muted = false;
+    alarmBlocked = false;
+  } catch {
+    /* kullanıcı jesti gerekir */
+  }
+}
+
+function bindAlarmUnlock() {
+  if (alarmUnlockBound) return;
+  alarmUnlockBound = true;
+  const unlock = () => { unlockAlarmAudio(); };
+  for (const eventName of ["pointerdown", "keydown", "touchstart", "click"]) {
+    document.addEventListener(eventName, unlock, { passive: true });
+  }
 }
 
 function playTone(ctx, when, freq, dur, type = "sine", peak = 0.16) {
@@ -1082,8 +1136,7 @@ function playTone(ctx, when, freq, dur, type = "sine", peak = 0.16) {
   osc.stop(when + dur + 0.05);
 }
 
-function playAlarmCycle(id) {
-  const ctx = ensureAlarmContext();
+function playWebAlarmCycle(ctx, id) {
   const when = ctx.currentTime;
   if (id === "can") {
     playTone(ctx, when, 520, 0.9, "sine", 0.2);
@@ -1120,14 +1173,62 @@ function playAlarmCycle(id) {
   playTone(ctx, when, 880, 0.32, "sine", 0.18);
 }
 
+async function playAlarmCycle(id) {
+  const sound = ALARM_SOUNDS.find((item) => item.id === id) || ALARM_SOUNDS[0];
+  const player = alarmAudio(sound);
+  try {
+    player.pause();
+    player.currentTime = 0;
+    player.muted = false;
+    player.volume = 1;
+    await player.play();
+    alarmBlocked = false;
+    return true;
+  } catch {
+    /* wav engellenirse web audio dene */
+  }
+  const ctx = await ensureAlarmContext();
+  if (!ctx || ctx.state !== "running") {
+    alarmBlocked = true;
+    return false;
+  }
+  playWebAlarmCycle(ctx, sound.id);
+  alarmBlocked = false;
+  return true;
+}
+
+function paintAlarmOverlay() {
+  const overlay = $("#alarm-overlay");
+  if (!overlay) return;
+  if (!alarmNotes.length) {
+    overlay.hidden = true;
+    overlay.innerHTML = "";
+    return;
+  }
+  overlay.hidden = false;
+  overlay.innerHTML = `
+    <div class="alarm-window" role="dialog" aria-modal="true">
+      <button class="alarm-flash" type="button" data-act="unlock-alarm">
+        <p class="alarm-kicker">Hatırlatma</p>
+        <h2>${alarmNotes.map((note) => esc(note)).join("<br>")}</h2>
+        ${alarmBlocked ? `<p class="alarm-sound-hint">Sesi açmak için buraya tıklayın</p>` : `<p class="alarm-sound-hint">Alarm çalıyor</p>`}
+      </button>
+      <div class="alarm-actions">
+        <button class="btn alarm-snooze" type="button" data-act="snooze-alarm">Ertele (5 dk)</button>
+        <button class="btn danger alarm-close" type="button" data-act="silence-alarm">Kapat</button>
+      </div>
+    </div>`;
+}
+
 function startAlarmSound() {
   if (alarmOn) return;
   clearTimeout(previewTimer);
   alarmOn = true;
-  const tick = () => {
+  const tick = async () => {
     if (!alarmOn) return;
     const sound = selectedSound();
-    playAlarmCycle(sound.id);
+    await playAlarmCycle(sound.id);
+    if (alarmOn) paintAlarmOverlay();
     alarmTimer = setTimeout(tick, sound.gap);
   };
   tick();
@@ -1136,36 +1237,62 @@ function startAlarmSound() {
 function stopAlarmSound() {
   alarmOn = false;
   clearTimeout(alarmTimer);
+  for (const player of alarmPlayers.values()) {
+    try { player.pause(); } catch { /* yok */ }
+  }
 }
 
-function previewAlarm() {
+async function previewAlarm() {
   if (alarmOn) return;
   clearTimeout(previewTimer);
+  await unlockAlarmAudio();
   const sound = selectedSound();
   let left = 2;
-  const tick = () => {
+  const tick = async () => {
     if (alarmOn || left <= 0) return;
     left -= 1;
-    playAlarmCycle(sound.id);
+    await playAlarmCycle(sound.id);
     previewTimer = setTimeout(tick, sound.gap);
   };
   tick();
+}
+
+async function dismissAlarmPopup(mode) {
+  await unlockAlarmAudio();
+  stopAlarmSound();
+  alarmBlocked = false;
+  if (mode === "snooze") {
+    await api("/api/task-reminders/snooze", { method: "POST", body: {} });
+    toast("Hatırlatma 5 dakika ertelendi.");
+  } else {
+    await api("/api/task-reminders/silence", { method: "POST", body: {} });
+    toast("Hatırlatma kapatıldı.");
+  }
+  alarmNotes = [];
+  paintAlarmOverlay();
+  watchTasks();
 }
 
 async function watchTasks() {
   if (!state.me) return;
   try {
     const data = await api("/api/task-reminders/pending");
-    const bar = $("#alarm-bar");
-    if (!bar) return;
     if (!data.ringing.length) {
-      bar.hidden = true;
-      stopAlarmSound();
+      if (alarmNotes.length || alarmOn) {
+        alarmNotes = [];
+        stopAlarmSound();
+        paintAlarmOverlay();
+      }
       return;
     }
-    bar.hidden = false;
-    bar.innerHTML = `<div><strong>Alarm</strong> · ${data.ringing.map((row) => esc(row.note)).join(" · ")}</div><button class="btn slim danger" type="button" data-act="silence-alarm">Alarmı durdur</button>`;
-    startAlarmSound();
+    const notes = data.ringing.map((row) => row.note);
+    const changed = notes.join("\n") !== alarmNotes.join("\n");
+    alarmNotes = notes;
+    paintAlarmOverlay();
+    if (!alarmOn || changed) {
+      stopAlarmSound();
+      startAlarmSound();
+    }
   } catch {
     /* bir sonraki kontrolde yeniden dener */
   }
@@ -1173,12 +1300,9 @@ async function watchTasks() {
 
 function startTaskWatch() {
   clearInterval(taskTimer);
+  bindAlarmUnlock();
   watchTasks();
-  taskTimer = setInterval(watchTasks, 10000);
-  document.addEventListener("pointerdown", () => {
-    if (!alarmCtx) alarmCtx = new AudioContext();
-    if (alarmCtx.state === "suspended") alarmCtx.resume();
-  }, { once: true });
+  taskTimer = setInterval(watchTasks, 2000);
 }
 
 function openPasswordForm() {
@@ -1373,7 +1497,7 @@ function openNewPatient() {
   state.modal = "patient";
   openModal(`
     <h3>Yeni hasta</h3>
-    <p class="muted">Veresiyeden sorumlu kişinin telefonu zorunludur.</p>
+    <p class="muted">Yeni kartlarda telefon zorunludur.</p>
     <label><span>Ad</span><input id="new-name" autofocus></label>
     <label><span>Telefon</span><input id="new-phone" data-phone placeholder="(5xx)xxx xx xx"></label>
     <label><span>Not</span><input id="new-note" placeholder="mahalle bakkalı"></label>
@@ -1382,6 +1506,46 @@ function openNewPatient() {
   `, [["Enter", "Kartı aç"], ["Esc", "Vazgeç"]]);
   if (state.query.trim()) $("#new-name").value = state.query.trim();
   $("#new-name").focus();
+}
+
+function openEditPatient() {
+  if (!state.card?.customer) return toast("Önce hasta seçin.", true);
+  const customer = state.card.customer;
+  state.modal = "edit-patient";
+  openModal(`
+    <h3>Hasta Düzelt</h3>
+    <p class="muted">Telefon bilgisini güncelleyebilirsiniz. Eski aktarılan kayıtlarda telefon zorunlu değildir.</p>
+    <label><span>Ad</span><input id="edit-name" value="${esc(customer.name)}" readonly></label>
+    <label><span>Telefon</span><input id="edit-phone" data-phone placeholder="(5xx)xxx xx xx" value="${esc(customer.phoneDisplay || "")}" autofocus></label>
+    <p class="error" id="form-error"></p>
+    <button class="btn primary" type="button" data-act="save-edit-patient">Kaydet (Enter)</button>
+  `, [["Enter", "Kaydet"], ["Esc", "Vazgeç"]]);
+  $("#edit-phone")?.focus();
+}
+
+async function saveEditPatient() {
+  if (!state.card?.customer) return;
+  holdSubmit("[data-act='save-edit-patient']");
+  try {
+    const phone = $("#edit-phone")?.value || "";
+    if (!String(phone).trim()) {
+      closeModal();
+      toast("Telefon boş bırakıldı; işlem yapılabilir.");
+      return;
+    }
+    if (!validPhone(phone)) throw new Error("Telefon 10 hane olmalı.");
+    await api(`/api/customers/${state.card.customer.id}`, { method: "PATCH", body: { phone } });
+    state.card = await api(`/api/customers/${state.card.customer.id}`);
+    closeModal();
+    toast("Telefon güncellendi.");
+    await showView(state.view);
+  } catch (error) {
+    const box = $("#form-error");
+    if (box) box.textContent = error.message || "Kaydedilemedi.";
+    else toast(error.message || "Kaydedilemedi.", true);
+  } finally {
+    releaseSubmit("[data-act='save-edit-patient']");
+  }
 }
 
 function openMemberForm() {
@@ -1642,11 +1806,16 @@ document.addEventListener("click", async (event) => {
       toast("Hatırlatma silindi.");
       await showView("hatirlatma");
       watchTasks();
-    } else if (act === "silence-alarm") {
+    }     else if (act === "silence-alarm") {
+      await dismissAlarmPopup("close");
+    } else if (act === "snooze-alarm") {
+      await dismissAlarmPopup("snooze");
+    } else if (act === "unlock-alarm") {
+      await unlockAlarmAudio();
+      alarmBlocked = false;
       stopAlarmSound();
-      await api("/api/task-reminders/silence", { method: "POST", body: {} });
-      const bar = $("#alarm-bar");
-      if (bar) bar.hidden = true;
+      startAlarmSound();
+      paintAlarmOverlay();
     }
     else if (act === "save-password") await savePassword();
     else if (act === "back") {
@@ -1698,6 +1867,8 @@ document.addEventListener("click", async (event) => {
     else if (act === "load-statement") await loadStatement();
     else if (act === "new-patient") openNewPatient();
     else if (act === "save-patient") await savePatient();
+    else if (act === "edit-patient") openEditPatient();
+    else if (act === "save-edit-patient") await saveEditPatient();
     else if (act === "save-note") await saveNote();
     else if (act === "add-member-form") openMemberForm();
     else if (act === "save-member") await saveMember();
@@ -1823,7 +1994,7 @@ document.addEventListener("click", async (event) => {
 
 document.addEventListener("input", async (event) => {
   const target = event.target;
-  if (target?.dataset?.phone != null || target?.id === "new-phone") {
+  if (target?.dataset?.phone != null || target?.id === "new-phone" || target?.id === "edit-phone") {
     const formatted = formatPhone(target.value);
     target.value = formatted;
   }
@@ -1839,6 +2010,8 @@ document.addEventListener("input", async (event) => {
   }
   if (target?.id === "ledger-search") {
     state.query = target.value;
+    const data = await api(`/api/customers?q=${encodeURIComponent(target.value)}`);
+    state.ledger = data.customers;
     paintLedger();
   }
   if (target?.id === "home-search" || target?.id === "hasta-search") {

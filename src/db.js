@@ -934,9 +934,17 @@ export function deleteTaskReminder(db, id, userId) {
 export function silenceDueTasks(db, userId, stamp, when) {
   db.prepare(`
     UPDATE task_reminders
-    SET silenced_at = ?
-    WHERE user_id = ? AND alarm = 1 AND silenced_at IS NULL AND remind_at <= ?
-  `).run(when, userId, stamp);
+    SET silenced_at = ?, updated_at = ?
+    WHERE user_id = ? AND silenced_at IS NULL AND remind_at <= ?
+  `).run(when, when, userId, stamp);
+}
+
+export function snoozeDueTasks(db, userId, stamp, nextStamp, when) {
+  db.prepare(`
+    UPDATE task_reminders
+    SET remind_at = ?, silenced_at = NULL, updated_at = ?
+    WHERE user_id = ? AND silenced_at IS NULL AND remind_at <= ?
+  `).run(nextStamp, when, userId, stamp);
 }
 
 export function withTransaction(db, fn) {

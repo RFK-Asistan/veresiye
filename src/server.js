@@ -926,7 +926,7 @@ const routes = [
     const body = await readBody(req);
     const customer = dbx.getCustomerRow(db, Number(body.customerId));
     if (!customer) throw new HttpError(404, "Hasta seçin.");
-    if (!validPhone(customer.phone)) throw new HttpError(400, "Telefonu olmayan hastaya veresiye yazılamaz.");
+    // Telefon yeni kartlarda zorunlu; eski/aktarılan kayıtlarda veresiye engeli yok.
     const numbers = veresiyeNumbers(body);
     const content = contentFrom(body);
     const remindOn = remindOnFrom(body);
@@ -1232,7 +1232,7 @@ const routes = [
     const rows = dbx.listTaskReminders(db, session.id).map(publicTask);
     return {
       today: rows.filter((row) => row.remindAt.startsWith(today)),
-      ringing: rows.filter((row) => row.alarm && !row.silenced && row.remindAt <= now),
+      ringing: rows.filter((row) => !row.silenced && row.remindAt <= now),
     };
   }],
   ["POST", "/api/task-reminders", async (req) => {
@@ -1280,6 +1280,13 @@ const routes = [
     const session = requireUser(req);
     dbx.silenceDueTasks(db, session.id, istanbulMinuteStamp(), nowIso());
     return { ok: true };
+  }],
+  ["POST", "/api/task-reminders/snooze", (req) => {
+    const session = requireUser(req);
+    const now = istanbulMinuteStamp();
+    const next = istanbulMinuteStamp(new Date(Date.now() + 5 * 60 * 1000));
+    dbx.snoozeDueTasks(db, session.id, now, next, nowIso());
+    return { ok: true, remindAt: next };
   }],
   ["POST", "/api/password", async (req) => {
     const session = requireUser(req);
@@ -1738,6 +1745,7 @@ function serveStatic(req, res) {
     ".js": "text/javascript; charset=utf-8",
     ".png": "image/png",
     ".ico": "image/x-icon",
+    ".wav": "audio/wav",
   };
   res.writeHead(200, {
     "Content-Type": types[path.extname(file)] || "application/octet-stream",

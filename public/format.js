@@ -20,6 +20,7 @@ export function enterAction({ modal, tag, enter, view, sheet, searchId }) {
   if (tag === "TEXTAREA") return "newline";
   if (modal === "customers") return "pick-customer";
   if (modal === "patient") return "save-patient";
+  if (modal === "edit-patient") return "save-edit-patient";
   if (modal === "member") return "save-member";
   if (modal === "edit") return "continue-edit";
   if (modal === "templates" && searchId === "custom-title") return "use-custom-title";

@@ -52,6 +52,7 @@ test("geri, kapatma ve enter güvenli yolu seçer", () => {
   assert.equal(formHasDraft([{ kind: "check", checked: true, defaultChecked: false }]), true);
   assert.equal(enterAction({ tag: "TEXTAREA", modal: "reason" }), "newline");
   assert.equal(enterAction({ modal: "patient" }), "save-patient");
+  assert.equal(enterAction({ modal: "edit-patient" }), "save-edit-patient");
   assert.equal(enterAction({ searchId: "ledger-search" }), "search");
   assert.equal(enterAction({ searchId: "home-search" }), "search");
   assert.equal(enterAction({ view: "ekstre", sheet: "veresiye", enter: "save" }), "save-veresiye");
