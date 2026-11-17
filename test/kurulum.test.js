@@ -103,7 +103,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   try {
     const status = await waitReady(child);
     assert.equal(status.needsSetup, true);
-    assert.equal(status.schemaVersion, 1);
+    assert.equal(status.schemaVersion, 2);
     assert.equal(status.appVersion, "1.1.5");
     const setup = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/setup`, {
       method: "POST",
@@ -124,7 +124,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   const fresh = new DatabaseSync(dbFile, { readOnly: true });
   assert.equal(Number(fresh.prepare("SELECT COUNT(*) AS n FROM customers").get().n), 1);
   assert.equal(Number(fresh.prepare("SELECT COUNT(*) AS n FROM users").get().n), 1);
-  assert.equal(Number(fresh.prepare("PRAGMA user_version").get().user_version), 1);
+  assert.equal(Number(fresh.prepare("PRAGMA user_version").get().user_version), 2);
   assert.equal(fresh.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   fresh.close();
 

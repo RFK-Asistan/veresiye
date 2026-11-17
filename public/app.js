@@ -21,6 +21,7 @@ import {
   freshLaunch,
   statementPreset,
   parseMoney,
+  patientIdentity,
   validPhone,
 } from "/format.js";
 
@@ -268,7 +269,7 @@ function renderLogin() {
     <div class="auth-wrap"><form class="auth-card" id="login-form">
       <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
       ${linkBar()}
-      <p class="sub">Eczane veresiye defteri</p>
+      <p class="sub">Eczane Veresiye Defteri</p>
       ${versionLine()}
       <label><span>Kullanıcı adı</span><input name="username" required autofocus autocomplete="username" value="${esc(localStorage.getItem("username") || "")}"></label>
       <label><span>Şifre</span><input name="password" type="password" required></label>
@@ -279,6 +280,7 @@ function renderLogin() {
       <input type="hidden" name="machine" value="${esc(machine)}">
       <p class="error" id="form-error"></p>
       <button class="btn primary wide" type="submit">Giriş (Enter)</button>
+      <p class="legal">© 2026 Veresiye. Tüm hakları saklıdır.</p>
     </form></div>`;
   setHint([["Enter", "Giriş"]]);
   $("#login-form").onsubmit = async (event) => {
@@ -301,7 +303,7 @@ function renderShell() {
   $("#app").innerHTML = `
     <div class="shell">
       <aside>
-        <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><div><div class="logo">Veresiye</div><div class="logo-sub">Eczane veresiye defteri</div>${versionLine()}</div></div>
+        <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><div><div class="logo">Veresiye</div><div class="logo-sub">Eczane Veresiye Defteri</div>${versionLine()}</div></div>
         <hr class="rule">
         ${nav("liste", "📋", "Veresiyeler")}
         ${nav("gunsonu", "📊", "Günsonu")}
@@ -314,6 +316,7 @@ function renderShell() {
         <div class="who"><strong>${esc(state.me.displayName)}</strong>${esc(state.me.machine)}</div>
         <button class="navbtn tiny" data-act="change-password" type="button">Şifre değiştir</button>
         <button class="navbtn" data-act="logout" type="button">↩ Çıkış</button>
+        <p class="legal">© 2026 Veresiye. Tüm hakları saklıdır.</p>
       </aside>
       <main>${linkBar()}<div id="view"></div></main>
     </div>
@@ -415,8 +418,9 @@ function filteredLedger() {
     if (!query) return true;
     const name = row.name.toLocaleLowerCase("tr-TR");
     const note = (row.note || "").toLocaleLowerCase("tr-TR");
+    const address = (row.address || "").toLocaleLowerCase("tr-TR");
     const family = (row.family || []).some((member) => member.name.toLocaleLowerCase("tr-TR").includes(query));
-    return name.includes(query) || note.includes(query) || family || (digits && row.phone.includes(digits));
+    return name.includes(query) || note.includes(query) || address.includes(query) || family || (digits && row.phone.includes(digits));
   });
 }
 
@@ -446,7 +450,7 @@ function ekstreView() {
   state.page = Math.min(Math.max(1, state.page), pages);
   const slice = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
   const remind = addDaysYmd(istanbulToday(), 30);
-  const note = customer.note ? `Hatırlatma: ${customer.note}` : "";
+  const note = customer.note ? `Hasta Hatırlama Notu: ${customer.note}` : "";
   const phoneOk = validPhone(customer.phone);
   const phoneText = phoneOk ? customer.phoneDisplay : "Telefon yok";
   return `
@@ -464,6 +468,7 @@ function ekstreView() {
       <button class="btn slim sheet" type="button" data-act="print-statement">Ekstre Yazdır</button>
     </div>
     ${phoneOk ? "" : `<p class="muted phone-hint">Telefon kayıtlı değil. İşleme devam edebilirsiniz; isterseniz Hasta Düzelt ile ekleyin.</p>`}
+    ${patientFacts(customer, true)}
     <div class="chips">
       ${customer.family.map((member) => `<span class="chip">${esc(member.relation)}: ${esc(member.name)}</span>`).join("")}
     </div>
@@ -581,13 +586,14 @@ function cardHtml(data) {
         <div class="balance ${balance === 0 ? "zero" : ""}">${money(balance)} TL</div>
       </div>
       ${phoneOk ? "" : `<p class="muted phone-hint">Telefon kayıtlı değil. İsterseniz Hasta Düzelt ile ekleyebilirsiniz.</p>`}
+      ${patientFacts(customer, false)}
       <div class="toolbar">
         <button class="btn" type="button" data-act="edit-patient">Hasta Düzelt</button>
       </div>
-      <label><span>Hatırlatma notu</span>
+      <label><span>Hasta Hatırlama Notu</span>
         <input id="note" value="${esc(customer.note)}" placeholder="örnek: mahalle bakkalı">
       </label>
-      <button class="btn" type="button" data-act="save-note">Notu kaydet</button>
+      <button class="btn" type="button" data-act="save-note">Hatırlama notunu kaydet</button>
       <div class="chips">
         <span class="chip">Kart sahibi</span>
         ${customer.family.map((member) => `<span class="chip">${esc(member.relation)}: ${esc(member.name)}</span>`).join("")}
@@ -1658,30 +1664,50 @@ async function loadStatement() {
     <p class="statement-totals">Veresiye ${money(totals.veresiye)} · Tahsilat ${money(totals.tahsilat)} · İade ${money(totals.iade)} · İskonto ${money(totals.iskonto)} · Yuvarlama ${money(totals.yuvarlama)}</p>`;
 }
 
+function patientFacts(customer, showNote) {
+  const identity = patientIdentity(customer);
+  const phoneOk = validPhone(customer.phone);
+  const phoneText = phoneOk ? customer.phoneDisplay : "Telefon yok";
+  return `
+    <dl class="patient-facts">
+      <dt>İsim</dt><dd>${esc(identity.givenName || "—")}</dd>
+      <dt>Soyisim</dt><dd>${esc(identity.surname || "—")}</dd>
+      <dt>Telefon numarası</dt><dd>${esc(phoneText)}</dd>
+      <dt>Adres</dt><dd>${esc(customer.address || "—")}</dd>
+      ${showNote ? `<div class="span"><dt>Hasta Hatırlama Notu</dt><dd>${esc(customer.note || "—")}</dd></div>` : ""}
+    </dl>`;
+}
+
 function openNewPatient() {
   state.modal = "patient";
   openModal(`
     <h3>Yeni hasta</h3>
-    <p class="muted">Yeni kartlarda telefon zorunludur.</p>
-    <label><span>Ad</span><input id="new-name" autofocus></label>
-    <label><span>Telefon</span><input id="new-phone" data-phone placeholder="(5xx)xxx xx xx"></label>
-    <label><span>Not</span><input id="new-note" placeholder="mahalle bakkalı"></label>
+    <p class="muted">İsim, soyisim ve telefon zorunludur. Adres ve hasta hatırlama notu boş bırakılabilir.</p>
+    <label><span>İsim</span><input id="new-given" autofocus></label>
+    <label><span>Soyisim</span><input id="new-surname"></label>
+    <label><span>Telefon numarası</span><input id="new-phone" data-phone placeholder="(5xx)xxx xx xx"></label>
+    <label><span>Adres</span><input id="new-address" placeholder="Mahalle, sokak, no"></label>
+    <label><span>Hasta Hatırlama Notu</span><input id="new-note" placeholder="örnek: mahalle bakkalı"></label>
     <p class="error" id="form-error"></p>
     <button class="btn primary" type="button" data-act="save-patient">Kartı aç (Enter)</button>
   `, [["Enter", "Kartı aç"], ["Esc", "Vazgeç"]]);
-  if (state.query.trim()) $("#new-name").value = state.query.trim();
-  $("#new-name").focus();
+  if (state.query.trim()) $("#new-given").value = state.query.trim();
+  $("#new-given").focus();
 }
 
 function openEditPatient() {
   if (!state.card?.customer) return toast("Önce hasta seçin.", true);
   const customer = state.card.customer;
+  const identity = patientIdentity(customer);
   state.modal = "edit-patient";
   openModal(`
     <h3>Hasta Düzelt</h3>
-    <p class="muted">Telefon bilgisini güncelleyebilirsiniz. Eski aktarılan kayıtlarda telefon zorunlu değildir.</p>
-    <label><span>Ad</span><input id="edit-name" value="${esc(customer.name)}" readonly></label>
-    <label><span>Telefon</span><input id="edit-phone" data-phone placeholder="(5xx)xxx xx xx" value="${esc(customer.phoneDisplay || "")}" autofocus></label>
+    <p class="muted">Telefon, adres ve hasta hatırlama notunu güncelleyebilirsiniz. Eski aktarılan kayıtlarda telefon zorunlu değildir. Adres ve not boş bırakılabilir.</p>
+    <label><span>İsim</span><input id="edit-given" value="${esc(identity.givenName)}" readonly></label>
+    <label><span>Soyisim</span><input id="edit-surname" value="${esc(identity.surname)}" readonly></label>
+    <label><span>Telefon numarası</span><input id="edit-phone" data-phone placeholder="(5xx)xxx xx xx" value="${esc(customer.phoneDisplay || "")}" autofocus></label>
+    <label><span>Adres</span><input id="edit-address" value="${esc(customer.address || "")}" placeholder="Mahalle, sokak, no"></label>
+    <label><span>Hasta Hatırlama Notu</span><input id="edit-note" value="${esc(customer.note || "")}" placeholder="örnek: mahalle bakkalı"></label>
     <p class="error" id="form-error"></p>
     <button class="btn primary" type="button" data-act="save-edit-patient">Kaydet (Enter)</button>
   `, [["Enter", "Kaydet"], ["Esc", "Vazgeç"]]);
@@ -1693,16 +1719,17 @@ async function saveEditPatient() {
   holdSubmit("[data-act='save-edit-patient']");
   try {
     const phone = $("#edit-phone")?.value || "";
-    if (!String(phone).trim()) {
-      closeModal();
-      toast("Telefon boş bırakıldı; işlem yapılabilir.");
-      return;
+    const note = $("#edit-note")?.value || "";
+    const address = $("#edit-address")?.value || "";
+    const body = { note, address };
+    if (String(phone).trim()) {
+      if (!validPhone(phone)) throw new Error("Telefon 10 hane olmalı.");
+      body.phone = phone;
     }
-    if (!validPhone(phone)) throw new Error("Telefon 10 hane olmalı.");
-    await api(`/api/customers/${state.card.customer.id}`, { method: "PATCH", body: { phone } });
+    await api(`/api/customers/${state.card.customer.id}`, { method: "PATCH", body });
     state.card = await api(`/api/customers/${state.card.customer.id}`);
     closeModal();
-    toast("Telefon güncellendi.");
+    toast("Hasta bilgisi güncellendi.");
     await showView(state.view);
   } catch (error) {
     const box = $("#form-error");
@@ -2308,8 +2335,15 @@ async function savePatient() {
   if (state.entry.savingPatient) return;
   state.entry.savingPatient = true;
   holdSubmit("[data-act='save-patient']");
-  const body = { name: $("#new-name").value, phone: $("#new-phone").value, note: $("#new-note").value };
+  const body = {
+    givenName: $("#new-given").value,
+    surname: $("#new-surname").value,
+    phone: $("#new-phone").value,
+    address: $("#new-address").value,
+    note: $("#new-note").value,
+  };
   try {
+    if (!String(body.givenName).trim() || !String(body.surname).trim()) throw new Error("İsim ve soyisim zorunludur.");
     if (!validPhone(body.phone)) throw new Error("Telefon 10 hane olmalı.");
     const created = await api("/api/customers", { method: "POST", body });
     toast("Hasta kartı açıldı.");
@@ -2322,7 +2356,7 @@ async function savePatient() {
 
 async function saveNote() {
   await api(`/api/customers/${state.card.customer.id}`, { method: "PATCH", body: { note: $("#note").value } });
-  toast("Not kaydedildi.");
+  toast("Hasta hatırlama notu kaydedildi.");
   state.card = await api(`/api/customers/${state.card.customer.id}`);
 }
 

@@ -41,6 +41,7 @@ function launch(exe, root, dataFile, backupDir) {
     "--yedek", backupDir,
     "--port", String(PORT),
     "--kesif", String(PORT + 1),
+    "--oturum", "deneme",
   ], { cwd: root, stdio: "ignore" });
 }
 

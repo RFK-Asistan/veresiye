@@ -408,6 +408,27 @@ begin
   Result := StopOwnedService;
 end;
 
+function RefreshDesktopShortcut: String;
+var
+  ResultCode: Integer;
+  Params: String;
+begin
+  Result := '';
+  if not FileExists(ExpandConstant('{app}\runtime\node.exe')) or not FileExists(ExpandConstant('{app}\src\kisayol.js')) then
+  begin
+    Result := 'Masaüstü kısayolu yenilenemedi.';
+    Exit;
+  end;
+  Params := '--disable-warning=ExperimentalWarning src\kisayol.js --uygula "' + ExpandConstant('{app}') + '" --kullanici "' + ExpandConstant('{userdesktop}') + '" --ortak "' + ExpandConstant('{commondesktop}') + '" --kurulum "' + ExpandConstant('{autodesktop}') + '"';
+  if not Exec(ExpandConstant('{app}\runtime\node.exe'), Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result := 'Masaüstü kısayolu yenilenemedi.';
+    Exit;
+  end;
+  if ResultCode <> 0 then
+    Result := 'Masaüstü kısayolu yenilenemedi.';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Failure: String;
@@ -440,6 +461,12 @@ begin
     RaiseException('Güncellenen program dosyaları doğrulanamadı.');
   end;
   DeleteFile(MarkerFile);
+  Failure := RefreshDesktopShortcut;
+  if Failure <> '' then
+  begin
+    MsgBox(Failure, mbCriticalError, MB_OK);
+    RaiseException(Failure);
+  end;
   UpdateFinished := True;
 end;
 

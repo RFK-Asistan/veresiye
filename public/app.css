@@ -145,6 +145,7 @@ aside {
 }
 .grow { flex: 1; }
 .who { padding: 8px 12px 0; color: var(--muted); font-size: 13px; }
+.legal { margin: 10px 8px 0; color: var(--faint); font-size: 11px; line-height: 1.35; text-align: center; }
 #link-bar[hidden] { display: none !important; }
 #link-bar {
   margin: 0 0 12px;
@@ -377,7 +378,7 @@ tr:nth-child(even) td { background: #1f2530; }
   border: 1px solid var(--border);
   border-radius: 16px;
 }
-.modal-body { overflow: auto; padding: 18px 48px 18px 18px; }
+.modal-body { overflow: auto; flex: 1 1 auto; min-height: 0; padding: 18px 48px 18px 18px; }
 .modal-x {
   position: absolute;
   top: 10px;
@@ -539,6 +540,20 @@ body.offline #app, body.offline #hintbar { pointer-events: none; }
 .name-cell strong { font-size: 15px; }
 .phone-inline { color: var(--muted); font-size: 13px; }
 .phone-hint { margin: 0 0 8px; color: #d29922; }
+.patient-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  align-items: baseline;
+}
+.patient-facts dt { color: var(--muted); font-size: 12px; }
+.patient-facts dd { margin: 0; overflow-wrap: anywhere; }
+.patient-facts .span { grid-column: 1 / -1; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 16px; align-items: baseline; }
 .name-cell .plus { width: 22px; height: 22px; right: 6px; bottom: 6px; font-size: 16px; }
 .pager { display: flex; gap: 8px; align-items: center; margin: 6px 0 10px; font-size: 13px; }
 table.sheet { font-size: 13px; }

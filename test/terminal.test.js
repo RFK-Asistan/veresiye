@@ -319,7 +319,7 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.match(packedBackup, /archiveExistingPrevious/);
   assert.match(packedBackup, /GeriYukleme/);
   assert.match(packedVersion, /APP_VERSION = "1\.1\.5"/);
-  assert.match(packedVersion, /SCHEMA_VERSION = 1/);
+  assert.match(packedVersion, /SCHEMA_VERSION = 2/);
   const packedDiscover = fs.readFileSync(path.resolve("src", "discover.js"), "utf8");
   assert.match(packedDiscover, /VERESIYE1/);
   assert.match(packedDiscover, /broadcastTargets/);

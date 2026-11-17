@@ -16,6 +16,7 @@ class LaunchOptions
     public string Backup = "";
     public int Port = 8733;
     public int Discover = 8734;
+    public string Session = "";
 
     public static LaunchOptions Parse(string[] args)
     {
@@ -31,6 +32,7 @@ class LaunchOptions
             else if (arg == "--yedek" && i + 1 < args.Length) options.Backup = args[++i];
             else if (arg == "--port" && i + 1 < args.Length) options.Port = int.Parse(args[++i]);
             else if (arg == "--kesif" && i + 1 < args.Length) options.Discover = int.Parse(args[++i]);
+            else if (arg == "--oturum" && i + 1 < args.Length) options.Session = args[++i];
         }
         if (options.Port != 8733 && options.Discover == 8734) options.Discover = options.Port + 1;
         return options;
@@ -234,16 +236,22 @@ class Program
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        LaunchOptions options = LaunchOptions.Parse(args);
+        string suffix = "";
+        foreach (char ch in options.Session)
+        {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) suffix += ch;
+        }
+        if (suffix != "") suffix = "-" + suffix;
         bool created;
-        using (Mutex mutex = new Mutex(true, @"Local\VeresiyeAnaMakine", out created))
-        using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\VeresiyeAnaMakineGoster"))
+        using (Mutex mutex = new Mutex(true, @"Local\VeresiyeAnaMakine" + suffix, out created))
+        using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\VeresiyeAnaMakineGoster" + suffix))
         {
             if (!created)
             {
                 show.Set();
                 return;
             }
-            LaunchOptions options = LaunchOptions.Parse(args);
             string error;
             OwnedServer server = OwnedServer.Start(options, out error);
             if (!server.Started)

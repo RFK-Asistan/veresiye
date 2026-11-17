@@ -254,6 +254,28 @@ function cleanPersonName(value) {
   return name;
 }
 
+function cleanNamePart(value, label) {
+  const name = personName(value);
+  if (name.length < 2 || name.length > 40) throw new HttpError(400, `${label} en az 2 karakter olmalı.`);
+  return name;
+}
+
+function customerIdentity(body) {
+  const hasParts = body.givenName != null || body.surname != null;
+  if (!hasParts) return { name: cleanPersonName(body.name), givenName: "", surname: "" };
+  const givenName = cleanNamePart(body.givenName, "İsim");
+  const surname = cleanNamePart(body.surname, "Soyisim");
+  const name = cleanPersonName(`${givenName} ${surname}`);
+  if (name.length > 80) throw new HttpError(400, "Ad en fazla 80 karakter olmalı.");
+  return { name, givenName, surname };
+}
+
+function cleanAddress(value) {
+  const address = String(value || "").replace(/\s+/g, " ").trim();
+  if (address.length > 300) throw new HttpError(400, "Adres en fazla 300 karakter olmalı.");
+  return address;
+}
+
 function cleanPhone(value) {
   const phone = phoneDigits(value);
   if (!validPhone(phone)) throw new HttpError(400, "Telefon (5xx)xxx xx xx biçiminde, 10 hane olmalı.");
@@ -869,15 +891,20 @@ const routes = [
     const holdMs = Number(process.env.VERESIYE_WRITE_HOLD_MS || 0);
     if (holdMs > 0) await new Promise((resolve) => setTimeout(resolve, holdMs));
     const body = await readBody(req);
-    const name = cleanPersonName(body.name);
+    const identity = customerIdentity(body);
+    const name = identity.name;
     const phone = cleanPhone(body.phone);
     const note = patientNote(body.note).slice(0, 500);
+    const address = cleanAddress(body.address);
     const createdAt = nowIso();
     const id = dbx.withTransaction(db, () => {
       const customerId = dbx.insertCustomer(db, {
         name,
+        givenName: identity.givenName,
+        surname: identity.surname,
         phone,
         note,
+        address,
         createdAt,
         ...actor(session),
       });
@@ -921,6 +948,7 @@ const routes = [
     const body = await readBody(req);
     const fields = {};
     if (body.note != null) fields.note = patientNote(body.note).slice(0, 500);
+    if (body.address != null) fields.address = cleanAddress(body.address);
     if (body.phone != null) fields.phone = cleanPhone(body.phone);
     if (body.name != null) {
       const name = cleanPersonName(body.name);
@@ -945,19 +973,29 @@ const routes = [
         reasonNote: body.reasonNote || "",
         summary: `Hasta adı ${current.name} → ${fields.name}`,
       });
-    } else if (fields.phone && fields.phone !== current.phone) {
+    }
+    if (fields.phone && fields.phone !== current.phone) {
       audit(session, {
         action: "duzelt",
         entity: "customer",
         entityId: id,
         summary: `${current.name} telefonu ${formatPhone(current.phone)} → ${formatPhone(fields.phone)}`,
       });
-    } else if (fields.note != null && fields.note !== current.note) {
+    }
+    if (fields.note != null && fields.note !== current.note) {
       audit(session, {
         action: "not",
         entity: "customer",
         entityId: id,
         summary: `${current.name} notu güncellendi: ${fields.note || "boş"}`,
+      });
+    }
+    if (fields.address != null && fields.address !== (current.address || "")) {
+      audit(session, {
+        action: "duzelt",
+        entity: "customer",
+        entityId: id,
+        summary: `${current.name} adresi güncellendi: ${fields.address || "boş"}`,
       });
     }
     broadcast();

@@ -76,7 +76,7 @@ test("sağlam yedek geri yüklenir, bozuk yedek ve yeni şema reddedilir", () =>
     sourceFile: older,
     openDatabase,
   });
-  assert.equal(schemaVersion(restored.db), 1);
+  assert.equal(schemaVersion(restored.db), 2);
   restored.db.close();
   assert.deepEqual(names(current), ["Eski Deneme"]);
   assert.equal(inspectDatabaseFile(current).check, "ok");

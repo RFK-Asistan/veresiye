@@ -103,7 +103,10 @@ export function openDatabase(file, options = {}) {
       if (!options.backupDir) throw new Error("Şema yedeği için klasör gerekli.");
       backupSchema(db, options.backupDir, current);
     }
-    applyMigrations(db, [{ version: 1, up: baseline }]);
+    applyMigrations(db, [
+      { version: 1, up: baseline },
+      { version: 2, up: addPatientDetails },
+    ]);
     if (existed && options.skipIntegrityCheck !== true) assertDatabaseHealthy(db);
     return db;
   } catch (error) {
@@ -145,6 +148,13 @@ function allowIade(db) {
     CREATE INDEX IF NOT EXISTS idx_mov_customer ON movements(customer_id, created_at);
   `);
   db.exec("PRAGMA foreign_keys = ON");
+}
+
+function addPatientDetails(db) {
+  ensureColumn(db, "customers", "given_name", "ALTER TABLE customers ADD COLUMN given_name TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "customers", "surname", "ALTER TABLE customers ADD COLUMN surname TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "customers", "address", "ALTER TABLE customers ADD COLUMN address TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "customers", "address_fold", "ALTER TABLE customers ADD COLUMN address_fold TEXT NOT NULL DEFAULT ''");
 }
 
 function baseline(db) {
@@ -371,14 +381,20 @@ export function getSession(db, token) {
 
 export function insertCustomer(db, customer) {
   const info = db.prepare(`
-    INSERT INTO customers (name, name_fold, phone, note, note_fold, created_at, created_by, created_by_name, machine, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO customers (
+      name, name_fold, phone, note, note_fold, given_name, surname, address, address_fold,
+      created_at, created_by, created_by_name, machine, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     customer.name,
     fold(customer.name),
     customer.phone,
     customer.note,
     fold(customer.note),
+    customer.givenName || "",
+    customer.surname || "",
+    customer.address || "",
+    fold(customer.address || ""),
     customer.createdAt,
     customer.userId,
     customer.userName,
@@ -394,11 +410,27 @@ export function updateCustomer(db, id, fields) {
   const name = fields.name ?? current.name;
   const phone = fields.phone ?? current.phone;
   const note = fields.note ?? current.note;
+  const givenName = fields.givenName ?? current.given_name ?? "";
+  const surname = fields.surname ?? current.surname ?? "";
+  const address = fields.address ?? current.address ?? "";
   db.prepare(`
     UPDATE customers
-    SET name = ?, name_fold = ?, phone = ?, note = ?, note_fold = ?, updated_at = ?
+    SET name = ?, name_fold = ?, phone = ?, note = ?, note_fold = ?,
+        given_name = ?, surname = ?, address = ?, address_fold = ?, updated_at = ?
     WHERE id = ?
-  `).run(name, fold(name), phone, note, fold(note), new Date().toISOString(), id);
+  `).run(
+    name,
+    fold(name),
+    phone,
+    note,
+    fold(note),
+    givenName,
+    surname,
+    address,
+    fold(address),
+    new Date().toISOString(),
+    id
+  );
 }
 
 export function getCustomerRow(db, id) {
@@ -415,6 +447,7 @@ export function searchCustomers(db, query, limit = 200) {
         SELECT * FROM customers c
         WHERE name_fold LIKE ? ESCAPE '\\'
            OR note_fold LIKE ? ESCAPE '\\'
+           OR address_fold LIKE ? ESCAPE '\\'
            OR phone LIKE ?
            OR EXISTS (
              SELECT 1 FROM family_members f
@@ -422,7 +455,7 @@ export function searchCustomers(db, query, limit = 200) {
            )
         ORDER BY name_fold
         LIMIT ?
-      `).all(folded, folded, phoneLike, folded, limit)
+      `).all(folded, folded, folded, phoneLike, folded, limit)
     : db.prepare("SELECT * FROM customers ORDER BY name_fold LIMIT ?").all(limit);
   const ids = rows.map((row) => row.id);
   const balances = balancesFor(db, ids);
@@ -444,8 +477,11 @@ function decorateCustomer(row, balances, members) {
   return {
     id: row.id,
     name: row.name,
+    givenName: row.given_name || "",
+    surname: row.surname || "",
     phone: row.phone,
     note: row.note,
+    address: row.address || "",
     createdAt: row.created_at,
     balance: Number(balances.get(row.id) || 0),
     family: members.get(row.id) || [],

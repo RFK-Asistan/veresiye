@@ -73,9 +73,21 @@ function sideDistance(px, py, ax, ay, bx, by) {
   return Math.abs(side);
 }
 
+function plateAlpha(x, y, size, radius) {
+  const half = size / 2;
+  const qx = Math.abs(x - half) - (half - radius);
+  const qy = Math.abs(y - half) - (half - radius);
+  const dist = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
+  const edge = 1.15;
+  if (dist <= -edge) return 1;
+  if (dist >= edge) return 0;
+  return (edge - dist) / (edge * 2);
+}
+
 function render(size) {
   const source = size >= 64 ? 1024 : 512;
   const scale = source / 256;
+  const corner = source * 40 / 256;
   const left = { x: 46 * scale, y: 34 * scale };
   const apex = { x: 128 * scale, y: 218 * scale };
   const right = { x: 210 * scale, y: 34 * scale };
@@ -102,8 +114,10 @@ function render(size) {
           inner = start;
         }
       }
+      const plate = plateAlpha(x + 0.5, y + 0.5, source, corner);
       const i = (y * source + x) * 4;
-      pixels[i + 3] = 255;
+      if (plate <= 0) continue;
+      pixels[i + 3] = Math.round(255 * plate);
       if (cover <= 0) continue;
       const across = x / source * 0.74 + (1 - y / source) * 0.26;
       const rim = Math.max(0, 1 - (dist - inner) / (6 * scale));
@@ -122,6 +136,7 @@ function render(size) {
       let r = 0;
       let g = 0;
       let b = 0;
+      let a = 0;
       let n = 0;
       const x0 = Math.floor(x * step);
       const y0 = Math.floor(y * step);
@@ -133,6 +148,7 @@ function render(size) {
           r += pixels[i];
           g += pixels[i + 1];
           b += pixels[i + 2];
+          a += pixels[i + 3];
           n++;
         }
       }
@@ -140,7 +156,7 @@ function render(size) {
       out[o] = Math.round(r / n);
       out[o + 1] = Math.round(g / n);
       out[o + 2] = Math.round(b / n);
-      out[o + 3] = 255;
+      out[o + 3] = Math.round(a / n);
     }
   }
   return out;
@@ -148,6 +164,10 @@ function render(size) {
 
 const sizes = [16, 24, 32, 48, 64, 128, 256];
 const images = sizes.map((size) => ({ size, png: png(size, size, render(size)) }));
-fs.writeFileSync(path.join(root, "veresiye.png"), images.at(-1).png);
-fs.writeFileSync(path.join(root, "veresiye.ico"), ico(images));
+const pngFile = images.at(-1).png;
+const icoFile = ico(images);
+for (const dir of [root, path.resolve(root, "..", "public")]) {
+  fs.writeFileSync(path.join(dir, "veresiye.png"), pngFile);
+  fs.writeFileSync(path.join(dir, "veresiye.ico"), icoFile);
+}
 console.log(images.map((image) => image.size).join(" "));

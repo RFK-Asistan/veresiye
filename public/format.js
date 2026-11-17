@@ -93,6 +93,15 @@ export function personName(value) {
     .join(" ");
 }
 
+export function patientIdentity(customer) {
+  const storedGiven = String(customer?.givenName || "").trim();
+  const storedSurname = String(customer?.surname || "").trim();
+  if (storedGiven || storedSurname) return { givenName: storedGiven, surname: storedSurname };
+  const parts = String(customer?.name || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (parts.length >= 2) return { givenName: parts.slice(0, -1).join(" "), surname: parts[parts.length - 1] };
+  return { givenName: parts[0] || "", surname: "" };
+}
+
 export function patientNote(value) {
   const text = String(value || "").trim().toLocaleLowerCase("tr-TR");
   if (!text) return "";
