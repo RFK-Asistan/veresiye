@@ -36,6 +36,7 @@ const state = {
   reportKind: "",
   ledgerKind: "",
   dirty: false,
+  appVersion: "",
   query: "",
   ledger: [],
   page: 1,
@@ -137,6 +138,7 @@ async function boot() {
     return;
   }
   state.machines = status.machines || [];
+  state.appVersion = String(status.appVersion || "");
   if (status.needsSetup) return renderSetup();
   if (fresh) return renderLogin();
   const me = await api("/api/me");
@@ -162,6 +164,7 @@ function renderSetup() {
   $("#app").innerHTML = `
     <div class="auth-wrap"><form class="auth-card" id="setup-form">
       <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
+      ${versionLine()}
       <p class="sub">İlk kurulum. Bu bilgiler yalnız bu bilgisayarda saklanır. Yetkili şifre silme ve düzeltme içindir.</p>
       <label><span>Adınız</span><input name="displayName" required autofocus></label>
       <label><span>Kullanıcı adı</span><input name="username" required autocomplete="username"></label>
@@ -196,6 +199,7 @@ function renderLogin() {
       <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
       ${linkBar()}
       <p class="sub">Eczane veresiye defteri</p>
+      ${versionLine()}
       <label><span>Kullanıcı adı</span><input name="username" required autofocus autocomplete="username" value="${esc(localStorage.getItem("username") || "")}"></label>
       <label><span>Şifre</span><input name="password" type="password" required></label>
       <div class="lbl">Bilgisayar</div>
@@ -227,7 +231,7 @@ function renderShell() {
   $("#app").innerHTML = `
     <div class="shell">
       <aside>
-        <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><div><div class="logo">Veresiye</div><div class="logo-sub">Eczane veresiye defteri</div></div></div>
+        <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><div><div class="logo">Veresiye</div><div class="logo-sub">Eczane veresiye defteri</div>${versionLine()}</div></div>
         <hr class="rule">
         ${nav("liste", "📋", "Veresiyeler")}
         ${nav("gunsonu", "📊", "Günsonu")}
@@ -245,6 +249,10 @@ function renderShell() {
     </div>
     <div id="alarm-overlay" class="alarm-overlay" hidden></div>
     <div id="modal-root"></div>`;
+}
+
+function versionLine() {
+  return state.appVersion ? `<div class="logo-sub">Sürüm ${esc(state.appVersion)}</div>` : "";
 }
 
 function nav(view, icon, label, badge = false) {

@@ -15,8 +15,10 @@
 AppId={{8F4C2A91-6D5E-4B7A-9C31-2A6E5F0B7D44}
 AppName=Veresiye
 AppVersion={#AppVersion}
-AppVerName=Veresiye
-UninstallDisplayName=Veresiye
+AppVerName=Veresiye {#AppVersion}
+UninstallDisplayName=Veresiye {#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
 UninstallDisplayIcon={app}\assets\veresiye.ico
 SetupIconFile=..\assets\veresiye.ico
 DefaultDirName={autopf}\Veresiye
