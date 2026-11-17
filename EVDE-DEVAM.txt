@@ -19,6 +19,18 @@ Bugün eklenen program özellikleri
   - Telefonsuz eski hastalarda hatırlatma + Hasta Düzelt
   - Alarm sesleri (public/sounds)
   - Alarm popup: Ertele 5 dk / Kapat
+  - Veri güvenliği: FULL sync, açılış bütünlük kontrolü,
+    doğrulanmış yedek, 5 dk kontrol noktası,
+    kurulu sistemde Belgeler\Veresiye-Yedekler ikinci kopya
+
+Veri güvenliği (eczane canlı kullanım)
+-------------------------------------
+  Ana veri     : C:\ProgramData\Veresiye\veresiye.db
+  Yedek        : C:\ProgramData\Veresiye\Yedekler
+  İkinci kopya : %USERPROFILE%\Documents\Veresiye-Yedekler
+  Terminaller  : Kendi diske yazmaz; tüm kayıt ana makinaya gider
+  Akşam yedek  : 18.15 (otomatik)
+  Elle yedek   : Ayarlar > Şimdi yedekle
 
 EXA veri aktarımı (ileride eczanede, gerçek geçişte)
 ----------------------------------------------------

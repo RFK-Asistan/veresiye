@@ -20,6 +20,17 @@ export function isInstalledRoot(root, env = process.env) {
   return dirs.some((dir) => insideDir(root, dir));
 }
 
+function resolveBackupMirror(installed, env) {
+  const raw = env.VERESIYE_BACKUP_MIRROR;
+  if (raw === "0" || raw === "off" || raw === "false") return null;
+  if (raw) return path.resolve(raw);
+  // Kurulu eczane: ana makinanın Belgeler klasörüne ikinci yedek kopyası.
+  if (!installed) return null;
+  const home = env.USERPROFILE || env.HOME || "";
+  if (!home) return null;
+  return path.join(home, "Documents", "Veresiye-Yedekler");
+}
+
 export function resolveLocations({ root, env = process.env } = {}) {
   const installed = isInstalledRoot(root, env);
   const dataRoot = programDataRoot(env);
@@ -38,7 +49,8 @@ export function resolveLocations({ root, env = process.env } = {}) {
     : installed
       ? path.join(dataRoot, "Loglar")
       : null;
-  return { installed, dataFile, backupDir, logDir };
+  const backupMirrorDir = resolveBackupMirror(installed, env);
+  return { installed, dataFile, backupDir, backupMirrorDir, logDir };
 }
 
 export function databaseSidecars(file) {

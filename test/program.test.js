@@ -704,6 +704,7 @@ test("geliştirme klasörü kendi verisini kullanır ve mevcut veritabanı açı
   assert.equal(locations.installed, false);
   assert.equal(locations.dataFile, path.join(root, "data", "veresiye.db"));
   assert.equal(locations.backupDir, path.join(root, "yedekler"));
+  assert.equal(locations.backupMirrorDir, null);
   assert.equal(locations.logDir, null);
   const created = openDatabase(locations.dataFile);
   checkpointDatabase(created);
@@ -718,14 +719,16 @@ test("kurulum yolu ProgramData kullanır, ortam değişkeni onu değiştirir", (
   const programFiles = path.join(base, "Program Files");
   const programData = path.join(base, "ProgramData");
   const root = path.join(programFiles, "Veresiye");
+  const home = path.join(base, "Users", "eczane");
   const installed = resolveLocations({
     root,
-    env: { ProgramFiles: programFiles, ProgramData: programData },
+    env: { ProgramFiles: programFiles, ProgramData: programData, USERPROFILE: home },
   });
   assert.equal(installed.installed, true);
   assert.equal(installed.dataFile, path.join(programData, "Veresiye", "veresiye.db"));
   assert.equal(installed.backupDir, path.join(programData, "Veresiye", "Yedekler"));
   assert.equal(installed.logDir, path.join(programData, "Veresiye", "Loglar"));
+  assert.equal(installed.backupMirrorDir, path.join(home, "Documents", "Veresiye-Yedekler"));
   assert.equal(fs.existsSync(programData), false);
   const customData = path.join(os.tmpdir(), "veresiye-ozel", "v.db");
   const customBackup = path.join(os.tmpdir(), "veresiye-ozel-yedek");

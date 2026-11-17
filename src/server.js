@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAnnouncer } from "./discover.js";
 import { hashPassword, newToken, verifyPassword } from "./auth.js";
-import { assertRestoreSource, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan } from "./backup.js";
+import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, mirrorBackupFile, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan } from "./backup.js";
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
@@ -40,9 +40,11 @@ const startedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fil
 const locations = resolveLocations({ root: ROOT });
 const DATA = locations.dataFile;
 const BACKUP_DIR = locations.backupDir;
+const BACKUP_MIRROR = locations.backupMirrorDir;
 const LOG_DIR = locations.logDir;
 const PUBLIC = path.join(ROOT, "public");
 const SESSION_MS = 16 * 60 * 60 * 1000;
+const CHECKPOINT_MS = Number(process.env.VERESIYE_CHECKPOINT_MS || 5 * 60 * 1000);
 
 function logLine(message) {
   console.log(message);
@@ -74,10 +76,17 @@ try {
   });
   if (recovered.recovered) logLine("Yarım kalan geri yükleme eski veritabanını geri aldı.");
   db = dbx.openDatabase(DATA, { backupDir: BACKUP_DIR });
+  logLine(`Veri dosyası: ${DATA}`);
+  logLine(`Yedek klasörü: ${BACKUP_DIR}`);
+  if (BACKUP_MIRROR) logLine(`İkinci yedek kopyası: ${BACKUP_MIRROR}`);
+  logLine("Açılış bütünlük kontrolü: ok");
 } catch (error) {
   releaseInstanceLock();
   if (startedDirectly) {
     console.error(error.message);
+    if (error?.code === "DB_INTEGRITY") {
+      console.error("Veritabanı bozulmuş olabilir. Ayarlar > Yedekler bölümünden son sağlam yedeği geri yükleyin.");
+    }
     process.exit(1);
   }
   throw error;
@@ -115,6 +124,17 @@ function serverIdentity() {
   return id;
 }
 
+function mirrorBackup(file) {
+  if (!BACKUP_MIRROR || !file) return;
+  try {
+    const mirrored = mirrorBackupFile(file, BACKUP_MIRROR, backupCategoryOf(file, BACKUP_DIR));
+    if (mirrored) logLine(`İkinci yedek kopyası yazıldı: ${mirrored}`);
+  } catch (error) {
+    console.error("İkinci yedek kopyası alınamadı:", error.message);
+    if (LOG_DIR) appendLog(LOG_DIR, `İkinci yedek kopyası alınamadı: ${error.message}`);
+  }
+}
+
 function runBackup() {
   if (shuttingDown || backupBusy || maintenance) return;
   const plan = scheduledBackupPlan(BACKUP_DIR, settings());
@@ -124,12 +144,24 @@ function runBackup() {
     rotateScheduled(BACKUP_DIR, ensureBackupKeep(settings()));
     settings().set("last_backup_slot", plan.slot);
     logLine(`Yedek yazıldı: ${plan.file}`);
+    mirrorBackup(plan.file);
   }).catch((error) => {
     console.error("Yedek alınamadı:", error.message);
     if (LOG_DIR) appendLog(LOG_DIR, `Yedek alınamadı: ${error.message}`);
   }).finally(() => {
     backupBusy = false;
   });
+}
+
+function runPeriodicCheckpoint() {
+  if (shuttingDown || maintenance || backupBusy || !db) return;
+  try {
+    const row = dbx.checkpointDatabase(db);
+    logLine(`Periyodik kontrol noktası: ${JSON.stringify(row)}`);
+  } catch (error) {
+    console.error("Kontrol noktası alınamadı:", error.message);
+    if (LOG_DIR) appendLog(LOG_DIR, `Kontrol noktası alınamadı: ${error.message}`);
+  }
 }
 
 function nowIso() {
@@ -1324,10 +1356,13 @@ const routes = [
     const keep = readBackupKeep({ get: (key) => dbx.getSetting(db, key) });
     return {
       urls: lanUrls(),
+      dataFile: DATA,
       backupDir: BACKUP_DIR,
+      backupMirrorDir: BACKUP_MIRROR,
       lastSlot: dbx.getSetting(db, "last_backup_slot"),
       backupKeep: keep,
       restoreReady: true,
+      durableWrites: true,
       backupCatalog: session.role === "owner" ? catalog : { daily: [], manual: [], update: [], restore: [], safety: [], legacy: [] },
       users: session.role === "owner" ? dbx.listUsers(db) : [],
       machines: session.role === "owner" ? machineUsers() : {},
@@ -1489,6 +1524,7 @@ const routes = [
         name = target.name;
         await copyDatabaseFile(DATA, target.file);
         rotateManual(BACKUP_DIR, ensureBackupKeep(settings()).manualCount);
+        mirrorBackup(target.file);
         audit(session, {
           action: "yedek",
           entity: "backup",
@@ -1790,6 +1826,7 @@ const server = http.createServer(async (req, res) => {
 
 let pingTimer;
 let backupTimer;
+let checkpointTimer;
 
 async function shutdown(reason) {
   if (shuttingDown) return;
@@ -1800,6 +1837,7 @@ async function shutdown(reason) {
     logLine(`Kapanıyor: ${reason}`);
     clearInterval(pingTimer);
     clearInterval(backupTimer);
+    clearInterval(checkpointTimer);
     await Promise.race([
       new Promise((resolve) => server.close(resolve)),
       new Promise((resolve) => setTimeout(resolve, 3000)),
@@ -1835,6 +1873,7 @@ pingTimer = setInterval(() => {
   for (const client of clients) client.write(": ping\n\n");
 }, 25000);
 backupTimer = setInterval(runBackup, 20000);
+checkpointTimer = setInterval(runPeriodicCheckpoint, CHECKPOINT_MS);
 runBackup();
 
 if (startedDirectly) {

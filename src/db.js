@@ -36,6 +36,21 @@ export class SchemaError extends Error {
   }
 }
 
+export class IntegrityError extends Error {
+  constructor(message) {
+    super(message);
+    this.code = "DB_INTEGRITY";
+  }
+}
+
+export function assertDatabaseHealthy(db) {
+  const checks = db.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check);
+  if (checks.length !== 1 || checks[0] !== "ok") {
+    throw new IntegrityError(`Veritabanı bütünlük kontrolünden geçmedi: ${checks.join("; ")}`);
+  }
+  return "ok";
+}
+
 function backupSchema(db, dir, fromVersion) {
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, "Guncelleme", `veresiye-sema-${fromVersion}-oncesi-${Date.now()}.db`);
@@ -75,8 +90,11 @@ export function openDatabase(file, options = {}) {
   const db = new DatabaseSync(file);
   try {
     db.exec("PRAGMA journal_mode = WAL");
+    // FULL: elektrik kesilmesinde bile commit diske yazılmış kabul edilir.
+    db.exec("PRAGMA synchronous = FULL");
     db.exec("PRAGMA foreign_keys = ON");
     db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("PRAGMA wal_autocheckpoint = 100");
     const current = schemaVersion(db);
     if (current > SCHEMA_VERSION) {
       throw new SchemaError(`Bu veritabanı daha yeni bir programla yazılmış. Veritabanı sürümü ${current}, bu program ${SCHEMA_VERSION}.`);
@@ -86,6 +104,7 @@ export function openDatabase(file, options = {}) {
       backupSchema(db, options.backupDir, current);
     }
     applyMigrations(db, [{ version: 1, up: baseline }]);
+    if (existed && options.skipIntegrityCheck !== true) assertDatabaseHealthy(db);
     return db;
   } catch (error) {
     try { db.close(); } catch { /* kapalı */ }

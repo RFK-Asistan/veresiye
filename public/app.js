@@ -909,9 +909,11 @@ async function ayarView() {
     <div class="panel">
       <p>Bu pencere açık kalsın. Diğer bilgisayarlar şu adresi açar:</p>
       ${(data.urls.length ? data.urls : ["Adres görünmüyor. Windows ağ izni verin."]).map((url) => `<p><strong>${esc(url)}</strong></p>`).join("")}
-      <p class="muted">Yedek her akşam 18.15. Günlük yedekler ${esc(String(keep.days))} gün ve en fazla ${esc(String(keep.dailyCount))} dosya. Elle yedekler en fazla ${esc(String(keep.manualCount))} dosya.</p>
+      <p class="muted">Kayıtlar ana makinanın yerel diskinde tutulur. Terminal girişleri de aynı dosyaya yazılır. Yedek her akşam 18.15. Günlük yedekler ${esc(String(keep.days))} gün / en fazla ${esc(String(keep.dailyCount))} dosya. Elle yedekler en fazla ${esc(String(keep.manualCount))} dosya.</p>
       <p>Son yedek günü: ${esc(data.lastSlot ? formatYmd(data.lastSlot) : "henüz yok")}</p>
-      <p class="muted">${esc(data.backupDir)}</p>
+      <p class="muted">Veri: ${esc(data.dataFile || "-")}</p>
+      <p class="muted">Yedek: ${esc(data.backupDir)}</p>
+      ${data.backupMirrorDir ? `<p class="muted">İkinci yedek kopyası: ${esc(data.backupMirrorDir)}</p>` : ""}
       ${owner ? `<button class="btn" type="button" data-act="backup-now">Şimdi yedekle</button>` : ""}
       ${owner && data.restoreReady ? `<h3>Yedekten geri yükle</h3>` : ""}
       ${owner ? backupGroups(data.backupCatalog, data.backups, Boolean(data.restoreReady)) : ""}

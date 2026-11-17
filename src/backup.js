@@ -89,6 +89,31 @@ export function vacuumInto(db, file) {
   if (fs.existsSync(file)) throw new Error("Yedek dosyası zaten var.");
   const dest = file.replaceAll("\\", "/").replaceAll("'", "''");
   db.exec(`VACUUM INTO '${dest}'`);
+  inspectDatabaseFile(file);
+}
+
+export function mirrorBackupFile(sourceFile, mirrorRoot, categoryFolder) {
+  if (!mirrorRoot || !sourceFile || !fs.existsSync(sourceFile)) return "";
+  inspectDatabaseFile(sourceFile);
+  const folder = path.join(mirrorRoot, categoryFolder || "");
+  fs.mkdirSync(folder, { recursive: true });
+  const dest = path.join(folder, path.basename(sourceFile));
+  if (fs.existsSync(dest)) return dest;
+  const partial = `${dest}.yaziliyor`;
+  if (fs.existsSync(partial)) fs.rmSync(partial);
+  fs.copyFileSync(sourceFile, partial);
+  inspectDatabaseFile(partial);
+  fs.renameSync(partial, dest);
+  return dest;
+}
+
+export function backupCategoryOf(file, backupDir) {
+  const folders = backupFolders(backupDir);
+  const resolved = path.resolve(file);
+  for (const [name, folder] of Object.entries(folders)) {
+    if (resolved.toLowerCase().startsWith(path.resolve(folder).toLowerCase() + path.sep)) return path.basename(folder);
+  }
+  return "Gunluk";
 }
 
 export function rotateFiles(dir, pattern, keep) {
