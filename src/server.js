@@ -10,6 +10,16 @@ import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFo
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
+import {
+  createMailCode,
+  createMailer,
+  hashMailCode,
+  isValidEmail,
+  mailCodeExpiry,
+  mailCodeMatches,
+  normalizeEmail,
+  resolveSmtpTarget,
+} from "./mail.js";
 import { appendLog, removeDatabaseSidecars, resolveLocations } from "./paths.js";
 import { APP_VERSION, SCHEMA_VERSION } from "./version.js";
 import {
@@ -45,6 +55,7 @@ const LOG_DIR = locations.logDir;
 const PUBLIC = path.join(ROOT, "public");
 const SESSION_MS = 16 * 60 * 60 * 1000;
 const CHECKPOINT_MS = Number(process.env.VERESIYE_CHECKPOINT_MS || 5 * 60 * 1000);
+const mailer = createMailer();
 
 function logLine(message) {
   console.log(message);
@@ -326,6 +337,32 @@ function checkActionPassword(password) {
   if (!hash || !verifyPassword(password, salt, hash)) {
     throw new HttpError(403, "Yetkili şifresi hatalı.");
   }
+}
+
+function ownerEmail() {
+  return normalizeEmail(dbx.getSetting(db, "owner_email") || "");
+}
+
+function requireOwnerEmail() {
+  const email = ownerEmail();
+  if (!isValidEmail(email)) throw new HttpError(400, "Yetkili e-posta adresi kayıtlı değil.");
+  return email;
+}
+
+function smtpPass() {
+  return String(dbx.getSetting(db, "smtp_pass") || "");
+}
+
+function clearActionResetChallenge() {
+  dbx.setSetting(db, "action_reset_hash", "");
+  dbx.setSetting(db, "action_reset_salt", "");
+  dbx.setSetting(db, "action_reset_expires", "");
+}
+
+function actionResetPending() {
+  const expires = dbx.getSetting(db, "action_reset_expires");
+  if (!expires) return false;
+  return Date.parse(expires) > Date.now();
 }
 
 function istanbulMinuteStamp(date = new Date()) {
@@ -706,9 +743,16 @@ const routes = [
     const username = String(body.username || "").trim();
     const password = String(body.password || "");
     const actionPassword = String(body.actionPassword || "");
+    const email = normalizeEmail(body.email);
+    const mailPassword = String(body.mailPassword || body.smtpPass || "");
     if (username.length < 3) throw new HttpError(400, "Kullanıcı adı en az 3 karakter olmalı.");
     if (password.length < 4 || actionPassword.length < 4) throw new HttpError(400, "Şifreler en az 4 karakter olmalı.");
     if (password === actionPassword) throw new HttpError(400, "Giriş şifresi ile yetkili şifresi farklı olmalı.");
+    if (!isValidEmail(email)) throw new HttpError(400, "Geçerli bir yetkili e-posta adresi yazın.");
+    if (!resolveSmtpTarget(email).host && mailer.mode !== "memory") {
+      throw new HttpError(400, "Bu e-posta için posta sunucusu desteklenmiyor. Gmail, Outlook veya Yandex kullanın.");
+    }
+    if (mailPassword.length < 4) throw new HttpError(400, "E-posta gönderim şifresi en az 4 karakter olmalı.");
     const login = hashPassword(password);
     const action = hashPassword(actionPassword);
     const createdAt = nowIso();
@@ -722,6 +766,9 @@ const routes = [
     });
     dbx.setSetting(db, "action_hash", action.hash);
     dbx.setSetting(db, "action_salt", action.salt);
+    dbx.setSetting(db, "owner_email", email);
+    dbx.setSetting(db, "smtp_pass", mailPassword);
+    clearActionResetChallenge();
     const token = newToken();
     dbx.createSession(db, {
       token,
@@ -1350,10 +1397,124 @@ const routes = [
     });
     return { ok: true };
   }],
+  ["POST", "/api/owner-email", async (req) => {
+    const session = requireOwner(req);
+    if (session.machine !== ownerDeskName()) throw new HttpError(403, "Bu işlem ana makinadan yapılır.");
+    const body = await readBody(req);
+    checkActionPassword(body.actionPassword);
+    const email = normalizeEmail(body.email);
+    if (!isValidEmail(email)) throw new HttpError(400, "Geçerli bir yetkili e-posta adresi yazın.");
+    if (!resolveSmtpTarget(email).host && mailer.mode !== "memory") {
+      throw new HttpError(400, "Bu e-posta için posta sunucusu desteklenmiyor. Gmail, Outlook veya Yandex kullanın.");
+    }
+    dbx.setSetting(db, "owner_email", email);
+    clearActionResetChallenge();
+    audit(session, {
+      action: "kullanici",
+      entity: "settings",
+      entityId: 0,
+      summary: `Yetkili e-posta güncellendi: ${email}`,
+    });
+    return { ok: true, email };
+  }],
+  ["POST", "/api/mail-password", async (req) => {
+    const session = requireOwner(req);
+    if (session.machine !== ownerDeskName()) throw new HttpError(403, "Bu işlem ana makinadan yapılır.");
+    const body = await readBody(req);
+    checkActionPassword(body.actionPassword);
+    const mailPassword = String(body.mailPassword || body.smtpPass || "");
+    if (mailPassword.length < 4) throw new HttpError(400, "E-posta gönderim şifresi en az 4 karakter olmalı.");
+    requireOwnerEmail();
+    dbx.setSetting(db, "smtp_pass", mailPassword);
+    audit(session, {
+      action: "kullanici",
+      entity: "settings",
+      entityId: 0,
+      summary: "E-posta gönderim şifresi güncellendi.",
+    });
+    return { ok: true };
+  }],
+  ["POST", "/api/action-password/request", async (req) => {
+    const session = requireOwner(req);
+    if (session.machine !== ownerDeskName()) throw new HttpError(403, "Bu işlem ana makinadan yapılır.");
+    const email = requireOwnerEmail();
+    const pass = smtpPass();
+    if (pass.length < 4) throw new HttpError(400, "Önce e-posta gönderim şifresini kaydedin.");
+    const code = createMailCode();
+    const salt = newToken().slice(0, 32);
+    dbx.setSetting(db, "action_reset_salt", salt);
+    dbx.setSetting(db, "action_reset_hash", hashMailCode(code, salt));
+    dbx.setSetting(db, "action_reset_expires", mailCodeExpiry());
+    try {
+      await mailer.send({
+        to: email,
+        from: email,
+        user: email,
+        pass,
+        subject: "Veresiye yetkili şifre kodu",
+        text: [
+          "Veresiye yetkili şifre değişikliği için doğrulama kodunuz:",
+          "",
+          code,
+          "",
+          "Kod 10 dakika geçerlidir. Bu isteği siz yapmadıysanız bu iletiyi yok sayın.",
+        ].join("\n"),
+      });
+    } catch (error) {
+      clearActionResetChallenge();
+      throw new HttpError(502, `Doğrulama kodu gönderilemedi: ${error.message || error}`);
+    }
+    audit(session, {
+      action: "kullanici",
+      entity: "settings",
+      entityId: 0,
+      summary: `Yetkili şifre doğrulama kodu gönderildi: ${email}`,
+    });
+    return { ok: true, email, expiresInSec: 600 };
+  }],
+  ["POST", "/api/action-password/confirm", async (req) => {
+    const session = requireOwner(req);
+    if (session.machine !== ownerDeskName()) throw new HttpError(403, "Bu işlem ana makinadan yapılır.");
+    const body = await readBody(req);
+    const code = String(body.code || "").trim();
+    const next = String(body.newActionPassword || body.actionPassword || "");
+    if (!/^\d{6}$/.test(code)) throw new HttpError(400, "E-postadaki 6 haneli kodu yazın.");
+    if (next.length < 4) throw new HttpError(400, "Yeni yetkili şifre en az 4 karakter olmalı.");
+    const expires = dbx.getSetting(db, "action_reset_expires");
+    const salt = dbx.getSetting(db, "action_reset_salt");
+    const hash = dbx.getSetting(db, "action_reset_hash");
+    if (!expires || !salt || !hash) throw new HttpError(400, "Önce e-posta ile doğrulama kodu isteyin.");
+    if (Date.parse(expires) <= Date.now()) {
+      clearActionResetChallenge();
+      throw new HttpError(400, "Doğrulama kodunun süresi doldu. Yeni kod isteyin.");
+    }
+    if (!mailCodeMatches(code, salt, hash)) throw new HttpError(403, "Doğrulama kodu hatalı.");
+    const owner = dbx.findUser(db, session.id);
+    if (owner && verifyPassword(next, owner.password_salt, owner.password_hash)) {
+      throw new HttpError(400, "Giriş şifresi ile yetkili şifresi farklı olmalı.");
+    }
+    const currentHash = dbx.getSetting(db, "action_hash");
+    const currentSalt = dbx.getSetting(db, "action_salt");
+    if (currentHash && verifyPassword(next, currentSalt, currentHash)) {
+      throw new HttpError(400, "Yeni yetkili şifre eskisiyle aynı olamaz.");
+    }
+    const action = hashPassword(next);
+    dbx.setSetting(db, "action_hash", action.hash);
+    dbx.setSetting(db, "action_salt", action.salt);
+    clearActionResetChallenge();
+    audit(session, {
+      action: "kullanici",
+      entity: "settings",
+      entityId: 0,
+      summary: "Yetkili şifre e-posta doğrulaması ile değiştirildi.",
+    });
+    return { ok: true };
+  }],
   ["GET", "/api/settings", (req) => {
     const session = requireUser(req);
     const catalog = listBackupCatalog(BACKUP_DIR);
     const keep = readBackupKeep({ get: (key) => dbx.getSetting(db, key) });
+    const email = ownerEmail();
     return {
       urls: lanUrls(),
       dataFile: DATA,
@@ -1363,6 +1524,9 @@ const routes = [
       backupKeep: keep,
       restoreReady: true,
       durableWrites: true,
+      ownerEmail: session.role === "owner" ? email : "",
+      mailConfigured: session.role === "owner" ? smtpPass().length >= 4 : false,
+      actionResetPending: session.role === "owner" ? actionResetPending() : false,
       backupCatalog: session.role === "owner" ? catalog : { daily: [], manual: [], update: [], restore: [], safety: [], legacy: [] },
       users: session.role === "owner" ? dbx.listUsers(db) : [],
       machines: session.role === "owner" ? machineUsers() : {},

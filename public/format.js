@@ -25,6 +25,7 @@ export function enterAction({ modal, tag, enter, view, sheet, searchId }) {
   if (modal === "edit") return "continue-edit";
   if (modal === "templates" && searchId === "custom-title") return "use-custom-title";
   if (modal === "own-password") return "save-password";
+  if (modal === "action-password") return "save-action-password";
   if (modal === "reset-password") return "save-reset";
   if (modal === "password" || modal === "reason") return "submit-gate";
   if (modal) return "none";

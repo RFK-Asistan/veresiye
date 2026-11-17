@@ -96,6 +96,7 @@ test("surum uyarisi ve birden fazla sunucu secimi", () => {
   assert.equal(versionWarning("1.1.0", "1.1.1"), "");
   assert.equal(versionWarning("1.1.1", "1.1.2"), "");
   assert.equal(versionWarning("1.1.2", "1.1.3"), "");
+  assert.equal(versionWarning("1.1.3", "1.1.4"), "");
   assert.equal(versionWarning("2.0.0", "1.0.0"), "Sunucu sürümü bu terminal ile uyumsuz. Terminal 2.0.0, sunucu 1.0.0.");
   const missing = selectionState([]);
   assert.equal(missing.action, "missing");
@@ -146,7 +147,7 @@ test("terminal ana bilgisayari bulur, sahte duyuruyu eler ve tahsilati paylasir"
 
     const setup = await call("/api/setup", {
       method: "POST",
-      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     assert.equal(setup.status, 200);
     const patient = await call("/api/customers", {
@@ -298,10 +299,10 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(script.includes("portproxy"), false);
   assert.equal(script.includes("UninstallDelete"), false);
   assert.equal(/schtasks|runas|requireAdministrator/i.test(script), false);
-  assert.equal(APP_VERSION, "1.1.3");
+  assert.equal(APP_VERSION, "1.1.4");
 
   const terminal = fs.readFileSync(path.resolve("terminal", "VeresiyeTerminal.cs"), "utf8");
-  assert.match(terminal, /return "1\.1\.3"/);
+  assert.match(terminal, /return "1\.1\.4"/);
   assert.match(terminal, /255\.255\.255\.255/);
   const manifest = fs.readFileSync(path.resolve("hizmet", "asInvoker.manifest"), "utf8");
   assert.match(manifest, /level="asInvoker"/);
@@ -314,7 +315,7 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(packedServer.includes("function queueChange"), false);
   assert.match(packedBackup, /archiveExistingPrevious/);
   assert.match(packedBackup, /GeriYukleme/);
-  assert.match(packedVersion, /APP_VERSION = "1\.1\.3"/);
+  assert.match(packedVersion, /APP_VERSION = "1\.1\.4"/);
   assert.match(packedVersion, /SCHEMA_VERSION = 1/);
   const packedDiscover = fs.readFileSync(path.resolve("src", "discover.js"), "utf8");
   assert.match(packedDiscover, /VERESIYE1/);

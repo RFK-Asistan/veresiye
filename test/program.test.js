@@ -186,7 +186,7 @@ test("serbest yakınlık ve veresiye açıklaması kayıtta aynı yazılır", as
     };
     const setup = await call("/api/setup", {
       method: "POST",
-      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     const cookie = setup.cookie;
     const patient = await call("/api/customers", {
@@ -478,7 +478,7 @@ test("nakit kredi ve eft tahsilatı aynı bakiyeyi kullanır", async () => {
     };
     const setup = await call("/api/setup", {
       method: "POST",
-      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     const cookie = setup.cookie;
     const staff = await call("/api/staff", {
@@ -909,7 +909,7 @@ test("program telefon, veresiye, tahsilat ve 24 saat kuralını uygular", async 
 
   const setup = await call("/api/setup", {
     method: "POST",
-    body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+    body: { displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
   });
   assert.equal(setup.status, 200);
   const cookie = setup.cookie;
@@ -1241,7 +1241,7 @@ test("eşzamanlı düzenleme ve tahsilat bakiyeyi bozmaz", async () => {
   try {
     const setup = await call("/api/setup", {
       method: "POST",
-      body: { displayName: "Test Eczacı", username: "testeci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Test Eczacı", username: "testeci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     assert.equal(setup.status, 200);
     const cookie = setup.cookie;
@@ -1415,7 +1415,7 @@ test("beşinci bilgisayar eklenir, kapanınca işlem yapamaz", async () => {
   try {
     const setup = await call("/api/setup", {
       method: "POST",
-      body: { displayName: "Test Eczacı", username: "testeci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Test Eczacı", username: "testeci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     const cookie = setup.cookie;
     const status = await call("/api/status");
@@ -1592,7 +1592,7 @@ test("on bin kayıtta arama, bakiye ve on eşzamanlı işlem tutarlı kalır", a
     };
     const setup = await call("/api/setup", {
       method: "POST",
-      body: { displayName: "Test Eczacı", username: "testeci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Test Eczacı", username: "testeci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     const cookie = setup.cookie;
     const writes = await Promise.all(Array.from({ length: 10 }, (_, index) => call("/api/veresiye", {
@@ -1768,7 +1768,7 @@ test("sunucu kapanınca kayıt durur", async () => {
     const setup = await fetch(`${base}/api/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" }),
+      body: JSON.stringify({ displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" }),
     });
     const cookie = (setup.headers.getSetCookie?.() || [])[0].split(";")[0];
     const created = await fetch(`${base}/api/customers`, {
@@ -1953,7 +1953,7 @@ test("hizmet süreci kapanınca yeniden başlar ve kayıt kalır", async () => {
     const setup = await fetch("http://127.0.0.1:8765/api/setup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili" }),
+      body: JSON.stringify({ displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" }),
     });
     const cookie = (setup.headers.getSetCookie?.() || [])[0].split(";")[0];
     const created = await fetch("http://127.0.0.1:8765/api/customers", {

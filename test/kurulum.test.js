@@ -83,7 +83,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   assert.equal(rows.some((row) => row.source === "public\\*" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "runtime\\node.exe" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "surum.txt" && row.components === "ana or terminal"), true);
-  assert.match(script, /#define AppVersion "1\.1\.3"/);
+  assert.match(script, /#define AppVersion "1\.1\.4"/);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-kurulum-"));
   const appDir = path.join(root, "Program Files", "Veresiye");
@@ -97,11 +97,11 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
     const status = await waitReady(child);
     assert.equal(status.needsSetup, true);
     assert.equal(status.schemaVersion, 1);
-    assert.equal(status.appVersion, "1.1.3");
+    assert.equal(status.appVersion, "1.1.4");
     const setup = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili" }),
+      body: JSON.stringify({ displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" }),
     });
     const cookie = (setup.headers.getSetCookie?.() || [])[0].split(";")[0];
     const created = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/customers`, {

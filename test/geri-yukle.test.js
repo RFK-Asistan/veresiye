@@ -441,7 +441,7 @@ test("sahip yedeği geri yükler, personel ve bozuk istek giremez", async () => 
     await server.ready;
     const setup = await call(8781, "/api/setup", {
       method: "POST",
-      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     assert.equal(setup.status, 200);
     const cookie = setup.cookie;
@@ -530,7 +530,7 @@ test("bakım sırasında yeni yazma 503 alır, süren yazma biter", async () => 
     await server.ready;
     const setup = await call(8782, "/api/setup", {
       method: "POST",
-      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     const cookie = setup.cookie;
     const backup = await call(8782, "/api/backup", { method: "POST", cookie });
@@ -574,7 +574,7 @@ test("bekleme süresi aşılırsa geri yükleme iptal edilir", async () => {
     await server.ready;
     const setup = await call(8783, "/api/setup", {
       method: "POST",
-      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili" },
+      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" },
     });
     const cookie = setup.cookie;
     const backup = await call(8783, "/api/backup", { method: "POST", cookie });

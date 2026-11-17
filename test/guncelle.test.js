@@ -171,7 +171,7 @@ test("güncelleme kaydı korur, hata olursa eski programa döner", async () => {
     const setup = await fetch("http://127.0.0.1:8776/api/setup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili" }),
+      body: JSON.stringify({ displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" }),
     });
     const cookie = (setup.headers.getSetCookie?.() || [])[0].split(";")[0];
     const created = await fetch("http://127.0.0.1:8776/api/customers", {

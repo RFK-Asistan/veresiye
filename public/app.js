@@ -162,11 +162,14 @@ function renderSetup() {
   $("#app").innerHTML = `
     <div class="auth-wrap"><form class="auth-card" id="setup-form">
       <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
-      <p class="sub">İlk kurulum. Yetkili şifre silme ve düzeltme içindir.</p>
+      <p class="sub">İlk kurulum. Bu bilgiler yalnız bu bilgisayarda saklanır. Yetkili şifre silme ve düzeltme içindir.</p>
       <label><span>Adınız</span><input name="displayName" required autofocus></label>
       <label><span>Kullanıcı adı</span><input name="username" required autocomplete="username"></label>
       <label><span>Giriş şifresi</span><input name="password" type="password" required></label>
       <label><span>Yetkili şifresi</span><input name="actionPassword" type="password" required></label>
+      <label><span>Yetkili e-posta</span><input name="email" type="email" required autocomplete="email" placeholder="ornek@gmail.com"></label>
+      <label><span>E-posta gönderim şifresi</span><input name="mailPassword" type="password" required></label>
+      <p class="muted">Gmail/Outlook uygulama şifresi. Yetkili şifre değişiminde doğrulama kodu bu adrese gönderilir.</p>
       <p class="error" id="form-error"></p>
       <button class="btn primary wide" type="submit">Kurulumu bitir (Enter)</button>
     </form></div>`;
@@ -918,7 +921,17 @@ async function ayarView() {
       ${owner && data.restoreReady ? `<h3>Yedekten geri yükle</h3>` : ""}
       ${owner ? backupGroups(data.backupCatalog, data.backups, Boolean(data.restoreReady)) : ""}
     </div>
-    ${owner ? `<div class="panel"><h3>Personel</h3>
+    ${owner ? `<div class="panel"><h3>Yetkili güvenlik</h3>
+      <p class="muted">Yetkili şifre değişimi yalnız e-posta doğrulama kodu ile yapılır. Personel girişleri buradan yönetilir.</p>
+      <label><span>Yetkili e-posta</span><input id="owner-email" type="email" value="${esc(data.ownerEmail || "")}"></label>
+      <button class="btn" type="button" data-act="save-owner-email">E-postayı kaydet</button>
+      <label><span>E-posta gönderim şifresi</span><input id="mail-password" type="password" placeholder="${data.mailConfigured ? "kayıtlı · değiştirmek için yazın" : "Gmail/Outlook uygulama şifresi"}"></label>
+      <button class="btn" type="button" data-act="save-mail-password">Gönderim şifresini kaydet</button>
+      <p class="muted">${data.mailConfigured ? "Gönderim şifresi kayıtlı." : "Kod göndermek için gönderim şifresi gerekli."}${data.actionResetPending ? " · Bekleyen doğrulama kodu var." : ""}</p>
+      <button class="btn" type="button" data-act="request-action-code">Doğrulama kodu gönder</button>
+      <button class="btn primary" type="button" data-act="change-action-password">Yetkili şifreyi değiştir</button>
+    </div>
+    <div class="panel"><h3>Personel</h3>
       <label><span>Ad</span><input id="staff-name"></label>
       <label><span>Kullanıcı adı</span><input id="staff-user"></label>
       <label><span>Şifre</span><input id="staff-pass" type="password"></label>
@@ -1338,6 +1351,78 @@ async function savePassword() {
   } catch (caught) {
     error.textContent = caught.message;
   }
+}
+
+function openActionPasswordForm() {
+  state.modal = "action-password";
+  openModal(`
+    <h3>Yetkili şifreyi değiştir</h3>
+    <p class="muted">E-postanıza gelen 6 haneli kodu ve yeni yetkili şifreyi yazın.</p>
+    <label><span>Doğrulama kodu</span><input id="action-code" inputmode="numeric" autocomplete="one-time-code" autofocus></label>
+    <label><span>Yeni yetkili şifre</span><input id="action-new" type="password"></label>
+    <label><span>Yeni yetkili şifre tekrar</span><input id="action-new-2" type="password"></label>
+    <p class="error" id="form-error"></p>
+    <button class="btn" type="button" data-act="request-action-code">Kodu yeniden gönder</button>
+    <button class="btn primary" type="button" data-act="save-action-password">Kaydet (Enter)</button>
+  `, [["Enter", "Kaydet"], ["Esc", "Vazgeç"]]);
+  $("#action-code").focus();
+}
+
+async function requestActionCode() {
+  try {
+    const result = await api("/api/action-password/request", { method: "POST", body: {} });
+    toast(`Kod gönderildi: ${result.email}`);
+  } catch (caught) {
+    if ($("#form-error")) $("#form-error").textContent = caught.message;
+    else toast(caught.message);
+  }
+}
+
+async function saveActionPassword() {
+  const error = $("#form-error");
+  const next = $("#action-new").value;
+  if (next !== $("#action-new-2").value) {
+    error.textContent = "Yeni yetkili şifre tekrarı aynı değil.";
+    return;
+  }
+  try {
+    await api("/api/action-password/confirm", {
+      method: "POST",
+      body: { code: $("#action-code").value, newActionPassword: next },
+    });
+    closeModal();
+    toast("Yetkili şifre değişti.");
+    if (state.view === "ayar") await showView("ayar");
+  } catch (caught) {
+    if (error) error.textContent = caught.message;
+  }
+}
+
+async function saveOwnerEmail() {
+  askGate("password", "Yetkili e-posta", async (extra) => {
+    await api("/api/owner-email", {
+      method: "POST",
+      body: { email: $("#owner-email").value, ...extra },
+    });
+    toast("Yetkili e-posta kaydedildi.");
+    await showView("ayar");
+  });
+}
+
+async function saveMailPassword() {
+  const mailPassword = $("#mail-password")?.value || "";
+  if (mailPassword.length < 4) {
+    toast("E-posta gönderim şifresi en az 4 karakter olmalı.");
+    return;
+  }
+  askGate("password", "E-posta gönderim şifresi", async (extra) => {
+    await api("/api/mail-password", {
+      method: "POST",
+      body: { mailPassword, ...extra },
+    });
+    toast("Gönderim şifresi kaydedildi.");
+    await showView("ayar");
+  });
 }
 
 function openModal(inner, hint) {
@@ -1797,6 +1882,11 @@ document.addEventListener("click", async (event) => {
       previewAlarm();
     } else if (act === "preview-alarm") previewAlarm();
     else if (act === "change-password") openPasswordForm();
+    else if (act === "save-owner-email") await saveOwnerEmail();
+    else if (act === "save-mail-password") await saveMailPassword();
+    else if (act === "request-action-code") await requestActionCode();
+    else if (act === "change-action-password") openActionPasswordForm();
+    else if (act === "save-action-password") await saveActionPassword();
     else if (act === "save-task") await saveTask();
     else if (act === "edit-task") beginTaskEdit(Number(target.dataset.id));
     else if (act === "cancel-task") {
