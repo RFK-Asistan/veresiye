@@ -5,7 +5,7 @@
   #error OutDir tanimli degil
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.1.4"
+  #define AppVersion "1.1.5"
 #endif
 #ifndef SetupName
   #define SetupName "Veresiye-Kurulum"
@@ -56,13 +56,20 @@ Source: "{#Stage}\hizmet\VeresiyeHizmet.cs"; DestDir: "{app}\hizmet"; Flags: ign
 Source: "{#Stage}\hizmet\hizmet.ps1"; DestDir: "{app}\hizmet"; Flags: ignoreversion; Components: ana
 Source: "{#Stage}\runtime\node.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion; Components: ana
 Source: "{#Stage}\Veresiye.url"; DestDir: "{app}"; Flags: ignoreversion; Components: ana
+Source: "{#Stage}\Veresiye.exe"; DestDir: "{app}"; Flags: ignoreversion; Components: ana
+Source: "{#Stage}\Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: ana
+Source: "{#Stage}\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: ana
+Source: "{#Stage}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: ana
+Source: "{#Stage}\terminal\Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}\terminal"; Flags: ignoreversion; Components: terminal
+Source: "{#Stage}\terminal\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}\terminal"; Flags: ignoreversion; Components: terminal
+Source: "{#Stage}\terminal\WebView2Loader.dll"; DestDir: "{app}\terminal"; Flags: ignoreversion; Components: terminal
 Source: "{#Stage}\terminal\VeresiyeTerminal.exe"; DestDir: "{app}\terminal"; Flags: ignoreversion; Components: terminal
 Source: "{#Stage}\surum.txt"; DestDir: "{app}"; Flags: ignoreversion; Components: ana or terminal
 Source: "{#Stage}\assets\veresiye.ico"; DestDir: "{app}\assets"; Flags: ignoreversion; Components: ana or terminal
 
 [Icons]
-Name: "{autodesktop}\Veresiye"; Filename: "{app}\Veresiye.url"; IconFilename: "{app}\assets\veresiye.ico"; Components: ana; Check: AnaLinks
-Name: "{group}\Veresiye"; Filename: "{app}\Veresiye.url"; IconFilename: "{app}\assets\veresiye.ico"; Components: ana; Check: AnaLinks
+Name: "{autodesktop}\Veresiye"; Filename: "{app}\Veresiye.exe"; IconFilename: "{app}\assets\veresiye.ico"; Components: ana; Check: AnaLinks
+Name: "{group}\Veresiye"; Filename: "{app}\Veresiye.exe"; IconFilename: "{app}\assets\veresiye.ico"; Components: ana; Check: AnaLinks
 Name: "{autodesktop}\Veresiye"; Filename: "{app}\terminal\VeresiyeTerminal.exe"; IconFilename: "{app}\assets\veresiye.ico"; Components: terminal; Check: TerminalLinks
 Name: "{group}\Veresiye"; Filename: "{app}\terminal\VeresiyeTerminal.exe"; IconFilename: "{app}\assets\veresiye.ico"; Components: terminal; Check: TerminalLinks
 
@@ -74,6 +81,9 @@ Filename: "{app}\runtime\node.exe"; Parameters: "--disable-warning=ExperimentalW
 var
   StoppedForUpdate: Boolean;
   UpdateFinished: Boolean;
+  BackupBlocked: Boolean;
+  ServiceRemoved: Boolean;
+  PreviousDisplayVersion: String;
 
 function Isolated: Boolean;
 begin
@@ -280,10 +290,90 @@ var
 begin
   Result := FileExists(ExpandConstant('{app}\hizmet\VeresiyeHizmet.exe'))
     and FileExists(ExpandConstant('{app}\runtime\node.exe'))
+    and FileExists(ExpandConstant('{app}\Veresiye.exe'))
     and FileExists(ExpandConstant('{app}\src\server.js'))
     and FileExists(ExpandConstant('{app}\src\discover.js'))
     and LoadStringFromFile(ExpandConstant('{app}\surum.txt'), VersionText)
     and (Trim(String(VersionText)) = '{#AppVersion}');
+end;
+
+function SafeVersion(const Value: String): String;
+var
+  Index: Integer;
+  Ch: Char;
+begin
+  Result := '';
+  for Index := 1 to Length(Value) do
+  begin
+    Ch := Value[Index];
+    if ((Ch >= '0') and (Ch <= '9')) or (Ch = '.') then
+      Result := Result + Ch;
+  end;
+  if Result = '' then Result := '-';
+end;
+
+function BackupBeforeStart: String;
+var
+  ResultCode: Integer;
+  Params: String;
+begin
+  Result := '';
+  if not FileExists(ExpandConstant('{app}\runtime\node.exe')) or not FileExists(ExpandConstant('{app}\src\kurulum-hazirla.js')) then
+  begin
+    Result := 'Kurulum yedeği alınamadı. Hizmet başlatılmadı. Veritabanı değiştirilmedi.';
+    Exit;
+  end;
+  Params := '--disable-warning=ExperimentalWarning src\kurulum-hazirla.js "' + SafeVersion(PreviousDisplayVersion) + '" --kurulu';
+  if not Exec(ExpandConstant('{app}\runtime\node.exe'), Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result := 'Kurulum yedeği alınamadı. Hizmet başlatılmadı. Veritabanı değiştirilmedi.';
+    Exit;
+  end;
+  if ResultCode <> 0 then
+    Result := 'Kurulum yedeği alınamadı. Hizmet başlatılmadı. Veritabanı değiştirilmedi.';
+end;
+
+function RemoveOwnedService: String;
+var
+  ResultCode: Integer;
+begin
+  Result := '';
+  if not FileExists(ExpandConstant('{app}\runtime\node.exe')) or not FileExists(ExpandConstant('{app}\src\service-control.js')) then
+  begin
+    Result := 'Eski hizmet kaldırılamadı. Yeni program başlatılmadı.';
+    Exit;
+  end;
+  if not Exec(ExpandConstant('{app}\runtime\node.exe'), '--disable-warning=ExperimentalWarning src\service-control.js kaldir', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result := 'Eski hizmet kaldırılamadı. Yeni program başlatılmadı.';
+    Exit;
+  end;
+  if ResultCode <> 0 then
+    Result := 'Eski hizmet kaldırılamadı. Yeni program başlatılmadı.';
+end;
+
+function GrantDataFolder: String;
+var
+  ResultCode: Integer;
+  Dir: String;
+begin
+  Result := '';
+  Dir := ExpandConstant('{commonappdata}\Veresiye');
+  ForceDirectories(Dir);
+  if not Exec('icacls.exe', '"' + Dir + '" /grant *S-1-5-32-545:(OI)(CI)M /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result := 'Veri klasörü kullanıcıya açılamadı. Program başlatılmadı. Veritabanı değiştirilmedi.';
+    Exit;
+  end;
+  if ResultCode <> 0 then
+    Result := 'Veri klasörü kullanıcıya açılamadı. Program başlatılmadı. Veritabanı değiştirilmedi.';
+end;
+
+procedure CloseDesktopHost;
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/IM Veresiye.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function EnsureServiceRunning: Boolean;
@@ -306,6 +396,7 @@ begin
   UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F4C2A91-6D5E-4B7A-9C31-2A6E5F0B7D44}_is1';
   if RegQueryStringValue(HKLM, UninstallKey, 'DisplayVersion', InstalledVersion) or RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', InstalledVersion) then
   begin
+    PreviousDisplayVersion := InstalledVersion;
     if VersionCompare(InstalledVersion, '{#AppVersion}') > 0 then
     begin
       Result := 'Kurulu s'#252'r'#252'm daha yeni. Eski s'#252'r'#252'm kurulamaz.';
@@ -313,6 +404,7 @@ begin
     end;
   end;
   if IsTerminal then Exit;
+  CloseDesktopHost;
   Result := StopOwnedService;
 end;
 
@@ -321,20 +413,32 @@ var
   Failure: String;
 begin
   if (CurStep <> ssPostInstall) or (not ShouldInstallService) then Exit;
-  if not InstallServiceAndFirewall then
-    RaiseException('Windows hizmeti kurulamadı. Kurulum tamamlanmış sayılmayacak.');
+  Failure := BackupBeforeStart;
+  if Failure <> '' then
+  begin
+    BackupBlocked := True;
+    MsgBox(Failure, mbCriticalError, MB_OK);
+    RaiseException(Failure);
+  end;
+  Failure := GrantDataFolder;
+  if Failure <> '' then
+  begin
+    MsgBox(Failure, mbCriticalError, MB_OK);
+    RaiseException(Failure);
+  end;
+  Failure := RemoveOwnedService;
+  if Failure <> '' then
+  begin
+    MsgBox(Failure, mbCriticalError, MB_OK);
+    RaiseException(Failure);
+  end;
+  ServiceRemoved := True;
+  AddFirewall;
   if not UpdatedFilesReady then
   begin
     MsgBox('Güncellenen program dosyaları doğrulanamadı. Kurulum tamamlanmış sayılmayacak.', mbCriticalError, MB_OK);
     RaiseException('Güncellenen program dosyaları doğrulanamadı.');
   end;
-  if not EnsureServiceRunning then
-  begin
-    Failure := 'Hizmet başlatılamadı. Program dosyaları yerinde. Veritabanı değiştirilmedi.';
-    MsgBox(Failure, mbCriticalError, MB_OK);
-    RaiseException(Failure);
-  end;
-  AddFirewall;
   DeleteFile(MarkerFile);
   UpdateFinished := True;
 end;
@@ -343,7 +447,7 @@ procedure DeinitializeSetup;
 var
   ResultCode: Integer;
 begin
-  if StoppedForUpdate and (not UpdateFinished) then
+  if StoppedForUpdate and (not UpdateFinished) and (not BackupBlocked) and (not ServiceRemoved) then
     Exec('sc.exe', 'start Veresiye', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
@@ -351,6 +455,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then CloseDesktopHost;
   if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{app}\hizmet\guvenlik-duvari.var')) then
   begin
     Exec('netsh.exe', 'advfirewall firewall delete rule name="Veresiye"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

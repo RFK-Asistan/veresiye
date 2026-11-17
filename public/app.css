@@ -449,6 +449,23 @@ button.reason-link {
 .reason-row:has(input:checked) span { font-weight: 700; }
 .error { color: var(--red); min-height: 1.2em; }
 .wide { width: 100%; }
+.choice-actions { display: grid; gap: 8px; margin-top: 16px; }
+#offline {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  background: rgba(8, 10, 14, 0.94);
+  text-align: center;
+  padding: 32px;
+}
+#offline[hidden] { display: none; }
+#offline h1 { margin: 0; color: #ff7b72; font-size: 28px; letter-spacing: 0.04em; }
+#offline p { margin: 0; max-width: 38rem; font-size: 18px; }
+body.offline #app, body.offline #hintbar { pointer-events: none; }
 .search-line { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
 .search-line input { flex: 1 1 12rem; min-width: 0; }
 .search-line .btn { flex: none; white-space: nowrap; }

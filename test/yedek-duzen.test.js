@@ -60,6 +60,25 @@ test("günlük yedek saat taşır, eski dosyaya ve Gelistirme klasörüne dokunm
   db.close();
 });
 
+test("18.15 öncesi kapanışın eksiği sonraki gün bir kez tamamlanır", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-eksik-yedek-"));
+  const db = openDatabase(path.join(root, "v.db"));
+  const store = settings();
+  const morning = new Date("2026-11-17T07:00:00Z");
+  const first = ensureScheduledBackup(db, root, store, morning);
+  assert.equal(first.waiting, true);
+  store.set("backup_missed_day", "2026-11-17");
+  const sameAfternoon = ensureScheduledBackup(db, root, store, new Date("2026-11-17T14:00:00Z"));
+  assert.equal(sameAfternoon.ran, false);
+  const nextMorning = ensureScheduledBackup(db, root, store, new Date("2026-11-18T06:00:00Z"));
+  assert.equal(nextMorning.ran, true);
+  assert.equal(nextMorning.slot, "2026-11-17");
+  const repeat = ensureScheduledBackup(db, root, store, new Date("2026-11-18T06:30:00Z"));
+  assert.equal(repeat.ran, false);
+  assert.equal(store.values.get("backup_keep_count"), "30");
+  db.close();
+});
+
 test("elle yedek aynı saniyede ikinci dosyanın üstüne yazmaz", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-elle-"));
   const db = new DatabaseSync(path.join(root, "v.db"));

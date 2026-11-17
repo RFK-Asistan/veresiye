@@ -38,7 +38,7 @@ export function productionDefinition({
     port,
     restartMs,
     listenHost: "0.0.0.0",
-    startType: "auto",
+    startType: "demand",
     recovery: "restart/5000/restart/10000/restart/30000",
   };
 }
@@ -65,7 +65,7 @@ export function installCommands(def) {
   const binary = serviceBinaryPath(def);
   return {
     binary,
-    create: ["create", def.serviceName, "binPath=", binary, "start=", "auto"],
+    create: ["create", def.serviceName, "binPath=", binary, "start=", "demand"],
     description: ["description", def.serviceName, "\"Veresiye sunucusu\""],
     failure: ["failure", def.serviceName, "reset=", "86400", "actions=", def.recovery],
     start: ["start", def.serviceName],
@@ -73,7 +73,7 @@ export function installCommands(def) {
     delete: ["delete", def.serviceName],
     query: ["query", def.serviceName],
     qc: ["qc", def.serviceName],
-    config: ["config", def.serviceName, "binPath=", binary, "start=", "auto"],
+    config: ["config", def.serviceName, "binPath=", binary, "start=", "demand"],
   };
 }
 
@@ -100,7 +100,7 @@ export function planServiceRegistration(def, qcStatus, qcOutput) {
     return { action: "reject", reason: "Hizmet başka bir programa ait. Kayıt değiştirilmedi.", commands: [] };
   }
   const canonical = `"${host}" "${config}"`;
-  if (start === "AUTO_START" && binary === canonical) {
+  if (start === "DEMAND_START" && binary === canonical) {
     return { action: "keep", reason: "", commands: [] };
   }
   return { action: "config", reason: "", commands: [installCommands(def).config] };

@@ -1,3 +1,6 @@
+export const MAIN_OFFLINE_TITLE = "ANA MAKİNEYE BAĞLANTI YOK";
+export const MAIN_OFFLINE_BODY = "Veresiye işlemleri şu anda yapılamıyor. Ana makinenin açılmasını bekleyin.";
+
 export function connectionPlan({ sheet, modal }) {
   if (sheet || modal) return "keep-form";
   return "reload";

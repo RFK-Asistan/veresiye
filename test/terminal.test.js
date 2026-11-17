@@ -111,9 +111,12 @@ test("terminal ana bilgisayari bulur, sahte duyuruyu eler ve tahsilati paylasir"
   const helperDir = path.join(root, "terminal");
   fs.mkdirSync(helperDir);
   const helper = path.join(helperDir, "VeresiyeTerminal.exe");
+  const lib = path.resolve("masaustu", "lib");
   const compiled = spawnSync(frameworkCompiler(), [
     "/nologo", "/target:winexe", "/optimize+",
     "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+    `/r:${path.join(lib, "Microsoft.Web.WebView2.Core.dll")}`,
+    `/r:${path.join(lib, "Microsoft.Web.WebView2.WinForms.dll")}`,
     `/out:${helper}`,
     path.resolve("terminal", "VeresiyeTerminal.cs"),
   ], { encoding: "utf8" });
@@ -279,7 +282,7 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   }
   assert.equal(rows.length > 0, true);
   assert.equal(rows.some((row) => /\.db\b|main\.py/i.test(row.source)), false);
-  assert.equal(rows.filter((row) => row.components === "terminal").map((row) => row.source).join(","), "terminal\\VeresiyeTerminal.exe");
+  assert.equal(rows.filter((row) => row.components === "terminal").map((row) => row.source).join(","), "terminal\\Microsoft.Web.WebView2.Core.dll,terminal\\Microsoft.Web.WebView2.WinForms.dll,terminal\\WebView2Loader.dll,terminal\\VeresiyeTerminal.exe");
   assert.equal(rows.some((row) => row.source === "runtime\\node.exe" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "src\\*" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "surum.txt" && row.components === "ana or terminal"), true);
@@ -299,10 +302,10 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(script.includes("portproxy"), false);
   assert.equal(script.includes("UninstallDelete"), false);
   assert.equal(/schtasks|runas|requireAdministrator/i.test(script), false);
-  assert.equal(APP_VERSION, "1.1.4");
+  assert.equal(APP_VERSION, "1.1.5");
 
   const terminal = fs.readFileSync(path.resolve("terminal", "VeresiyeTerminal.cs"), "utf8");
-  assert.match(terminal, /return "1\.1\.4"/);
+  assert.match(terminal, /return "1\.1\.5"/);
   assert.match(terminal, /255\.255\.255\.255/);
   const manifest = fs.readFileSync(path.resolve("hizmet", "asInvoker.manifest"), "utf8");
   assert.match(manifest, /level="asInvoker"/);
@@ -315,7 +318,7 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(packedServer.includes("function queueChange"), false);
   assert.match(packedBackup, /archiveExistingPrevious/);
   assert.match(packedBackup, /GeriYukleme/);
-  assert.match(packedVersion, /APP_VERSION = "1\.1\.4"/);
+  assert.match(packedVersion, /APP_VERSION = "1\.1\.5"/);
   assert.match(packedVersion, /SCHEMA_VERSION = 1/);
   const packedDiscover = fs.readFileSync(path.resolve("src", "discover.js"), "utf8");
   assert.match(packedDiscover, /VERESIYE1/);

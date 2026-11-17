@@ -180,10 +180,13 @@ export function rotateManual(dir, keep = 10) {
 export function scheduledBackupPlan(dir, settings, now = new Date()) {
   const slot = backupSlotDay(now);
   const last = settings.get("last_backup_slot");
-  if (!last && !isBackupTime(now)) return { run: false, slot, file: "", waiting: true };
-  if (last === slot) return { run: false, slot, file: "", waiting: false };
+  const missed = settings.get("backup_missed_day");
+  const missedDue = missed && missed !== last && (isBackupTime(now) || missed !== istanbulToday(now));
+  if (!missedDue && !last && !isBackupTime(now)) return { run: false, slot, file: "", waiting: true };
+  const due = missedDue ? missed : slot;
+  if (!missedDue && last === slot) return { run: false, slot, file: "", waiting: false };
   const target = uniqueBackupFile(backupFolders(dir).daily, "veresiye-gunluk", now);
-  return { run: true, slot, file: target.file, name: target.name, waiting: false };
+  return { run: true, slot: due, file: target.file, name: target.name, waiting: false };
 }
 
 export function ensureScheduledBackup(db, dir, settings, now = new Date()) {
@@ -194,6 +197,7 @@ export function ensureScheduledBackup(db, dir, settings, now = new Date()) {
   const keep = ensureBackupKeep(settings);
   rotateDaily(dir, keep, now);
   settings.set("last_backup_slot", plan.slot);
+  if (settings.get("backup_missed_day") === plan.slot) settings.set("backup_missed_day", "");
   return { ran: true, slot: plan.slot, file: plan.file, waiting: false };
 }
 

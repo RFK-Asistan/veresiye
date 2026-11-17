@@ -8,6 +8,8 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 
 class Found
 {
@@ -102,7 +104,7 @@ class Finder
         DirectoryInfo parent = Directory.GetParent(dir);
         string file = parent == null ? "" : Path.Combine(parent.FullName, "surum.txt");
         if (file != "" && File.Exists(file)) return File.ReadAllText(file).Trim();
-        return "1.1.4";
+        return "1.1.5";
     }
 
     static List<Found> Manual(Options options, string nonce, string version)
@@ -289,7 +291,11 @@ class MainForm : Form
     readonly ListBox list = new ListBox();
     readonly TextBox adres = new TextBox();
     readonly TextBox port = new TextBox();
+    readonly Panel finder = new Panel();
+    readonly System.Windows.Forms.Timer retry = new System.Windows.Forms.Timer();
+    WebView2 web;
     List<Found> current = new List<Found>();
+    bool opening;
 
     public MainForm()
     {
@@ -302,22 +308,25 @@ class MainForm : Form
             if (iconFile != "" && File.Exists(iconFile)) Icon = new System.Drawing.Icon(iconFile);
         }
         catch { }
-        Width = 460;
-        Height = 340;
+        Width = 1100;
+        Height = 720;
+        MinimumSize = new System.Drawing.Size(720, 480);
         StartPosition = FormStartPosition.CenterScreen;
-        label.SetBounds(16, 16, 410, 48);
-        list.SetBounds(16, 72, 410, 110);
-        adres.SetBounds(16, 196, 220, 24);
-        port.SetBounds(246, 196, 70, 24);
+        finder.Dock = DockStyle.Fill;
+        label.SetBounds(16, 16, 640, 72);
+        label.Font = new System.Drawing.Font("Segoe UI", 14f, System.Drawing.FontStyle.Bold);
+        list.SetBounds(16, 100, 640, 160);
+        adres.SetBounds(16, 276, 280, 24);
+        port.SetBounds(306, 276, 70, 24);
         port.Text = "8733";
         Button ara = new Button();
-        ara.SetBounds(16, 232, 120, 28);
+        ara.SetBounds(16, 316, 120, 28);
         ara.Text = "Yeniden ara";
         Button ac = new Button();
-        ac.SetBounds(146, 232, 80, 28);
+        ac.SetBounds(146, 316, 80, 28);
         ac.Text = "A\u00e7";
         Button baglan = new Button();
-        baglan.SetBounds(236, 232, 100, 28);
+        baglan.SetBounds(236, 316, 100, 28);
         baglan.Text = "Ba\u011flan";
         ara.Click += delegate { ShowResult(Finder.Run(new Options())); };
         ac.Click += delegate { OpenSelected(); };
@@ -329,35 +338,96 @@ class MainForm : Form
             options.Port = int.TryParse(port.Text.Trim(), out value) ? value : 8733;
             ShowResult(Finder.Run(options));
         };
-        Controls.Add(label);
-        Controls.Add(list);
-        Controls.Add(adres);
-        Controls.Add(port);
-        Controls.Add(ara);
-        Controls.Add(ac);
-        Controls.Add(baglan);
+        finder.Controls.Add(label);
+        finder.Controls.Add(list);
+        finder.Controls.Add(adres);
+        finder.Controls.Add(port);
+        finder.Controls.Add(ara);
+        finder.Controls.Add(ac);
+        finder.Controls.Add(baglan);
+        Controls.Add(finder);
+        retry.Interval = 3000;
+        retry.Tick += delegate
+        {
+            if (opening || (web != null && web.Visible)) return;
+            ShowResult(Finder.Run(new Options()));
+        };
         Load += delegate { ShowResult(Finder.Run(new Options())); };
+    }
+
+    void ShowOffline(string detail)
+    {
+        label.Text = "ANA MAK\u0130NEYE BA\u011eLANTI YOK\nVeresiye i\u015flemleri \u015fu anda yap\u0131lam\u0131yor. Ana makinenin a\u00e7\u0131lmas\u0131n\u0131 bekleyin.";
+        retry.Start();
     }
 
     void ShowResult(Result result)
     {
         current = result.Servers;
-        label.Text = result.Message;
         list.Items.Clear();
         foreach (Found item in current) list.Items.Add(item.Host + " (" + item.Address + ":" + item.Port + ")");
         if (result.Action == "open" && current.Count == 1)
         {
-            Finder.Open(current[0]);
-            Close();
+            OpenPage(current[0]);
+            return;
         }
-        else if (result.Action == "warn" && current.Count == 1)
+        if (result.Action == "warn" && current.Count == 1)
         {
+            retry.Stop();
             DialogResult answer = MessageBox.Show(result.Message + "\n\nYine de a\u00e7\u0131ls\u0131n m\u0131?", "Veresiye", MessageBoxButtons.YesNo);
-            if (answer == DialogResult.Yes)
+            if (answer == DialogResult.Yes) OpenPage(current[0]);
+            else ShowOffline(result.Message);
+            return;
+        }
+        if (result.Action == "choose")
+        {
+            retry.Stop();
+            label.Text = result.Message;
+            return;
+        }
+        ShowOffline(result.Message);
+    }
+
+    async void OpenPage(Found found)
+    {
+        if (opening) return;
+        opening = true;
+        retry.Stop();
+        try
+        {
+            if (web == null)
             {
-                Finder.Open(current[0]);
-                Close();
+                web = new WebView2();
+                web.Dock = DockStyle.Fill;
+                web.Visible = false;
+                Controls.Add(web);
+                string folder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Veresiye",
+                    "WebView2Terminal"
+                );
+                Directory.CreateDirectory(folder);
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, folder);
+                await web.EnsureCoreWebView2Async(env);
+                web.CoreWebView2.Settings.AreDevToolsEnabled = false;
+                web.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                web.CoreWebView2.DocumentTitleChanged += delegate { Text = "Veresiye"; };
             }
+            web.Source = new Uri("http://" + found.Address + ":" + found.Port + "/?acilis=1");
+            web.Visible = true;
+            web.BringToFront();
+            finder.Visible = false;
+            Text = "Veresiye";
+        }
+        catch (Exception ex)
+        {
+            finder.Visible = true;
+            ShowOffline(ex.Message);
+        }
+        finally
+        {
+            opening = false;
         }
     }
 
@@ -370,8 +440,7 @@ class MainForm : Form
             DialogResult answer = MessageBox.Show(current[index].Warning + "\n\nYine de a\u00e7\u0131ls\u0131n m\u0131?", "Veresiye", MessageBoxButtons.YesNo);
             if (answer != DialogResult.Yes) return;
         }
-        Finder.Open(current[index]);
-        Close();
+        OpenPage(current[index]);
     }
 }
 

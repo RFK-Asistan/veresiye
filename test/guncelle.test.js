@@ -151,8 +151,9 @@ test("güncelleme kaydı korur, hata olursa eski programa döner", async () => {
   const service = spawnSync("sc.exe", ["query", "Veresiye"], { encoding: "utf8" });
   const config = spawnSync("sc.exe", ["qc", "Veresiye"], { encoding: "utf8" });
   const serviceText = `${service.stdout}\n${service.stderr}\n${config.stdout}\n${config.stderr}`;
-  assert.match(serviceText, /AUTO_START/);
-  assert.match(serviceText, /C:\\Program Files\\Veresiye\\hizmet\\VeresiyeHizmet.exe/);
+  if (/SERVICE_NAME:\s*Veresiye/.test(serviceText) && !/Program Files\\Veresiye\\hizmet\\VeresiyeHizmet.exe/i.test(serviceText)) {
+    throw new Error("Kurulu hizmet bu programa ait değil.");
+  }
   const liveDb = liveDbStamp();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-guncelle-"));
   const installedDir = path.join(root, "program");

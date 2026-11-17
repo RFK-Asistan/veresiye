@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAnnouncer } from "./discover.js";
+import { clearTransferMarker, parkDatabaseFile, readTransferMarker } from "./aktarim.js";
 import { hashPassword, newToken, verifyPassword } from "./auth.js";
 import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, mirrorBackupFile, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan } from "./backup.js";
 import * as dbx from "./db.js";
@@ -31,6 +32,7 @@ import {
   formatPhone,
   istanbulParts,
   istanbulToday,
+  isBackupTime,
   patientNote,
   personName,
   relationText,
@@ -717,13 +719,35 @@ function customerOut(row) {
   return { ...row, phoneDisplay: formatPhone(row.phone) };
 }
 
-const routes = [
-  ["GET", "/api/status", () => ({
+function isLocalRequest(req) {
+  const address = String(req.socket?.remoteAddress || "");
+  return address === "127.0.0.1" || address === "::1" || address.endsWith(":127.0.0.1");
+}
+
+function transferPending() {
+  return Boolean(db && readTransferMarker(DATA) && dbx.countUsers(db) > 0);
+}
+
+function statusBody(req) {
+  let offer = readTransferMarker(DATA);
+  if (offer && dbx.countUsers(db) === 0) {
+    clearTransferMarker(DATA);
+    offer = null;
+  }
+  const pending = Boolean(offer) && dbx.countUsers(db) > 0;
+  return {
     needsSetup: dbx.countUsers(db) === 0,
+    transferChoice: pending,
+    transferLocal: pending && isLocalRequest(req),
     machines: machineList().filter((item) => item.active).map((item) => item.name),
     appVersion: APP_VERSION,
     schemaVersion: dbx.schemaVersion(db),
-  })],
+  };
+}
+
+const routes = [
+  ["GET", "/api/status", (req) => statusBody(req)],
+  ["POST", "/api/transfer-choice", async (req) => chooseTransfer(req)],
   ["GET", "/api/discover", (req) => {
     const nonce = new URL(req.url, "http://127.0.0.1").searchParams.get("n") || "";
     if (!/^[A-Za-z0-9]{8,40}$/.test(nonce)) throw new HttpError(400, "Keşif isteği geçersiz.");
@@ -1751,6 +1775,58 @@ function restoreFailureText(error) {
   return "Geri yükleme yapılmadı. Mevcut veriler duruyor.";
 }
 
+async function chooseTransfer(req) {
+  if (!isLocalRequest(req)) throw new HttpError(403, "Bu seçim yalnız ana makinadan yapılır.");
+  const marker = readTransferMarker(DATA);
+  if (!marker || !db || dbx.countUsers(db) === 0) throw new HttpError(409, "Aktarım sorusu beklenmiyor.");
+  const body = await readBody(req);
+  if (body.accept === true) {
+    clearTransferMarker(DATA);
+    logLine("Önceki veresiye kayıtları bu sürüme aktarıldı.");
+    return { ok: true, needsSetup: false };
+  }
+  if (body.accept !== false) throw new HttpError(400, "Aktarım seçimi gerekli.");
+  if (maintenance || shuttingDown) throw new HttpError(503, "İşlem sürüyor. Kayıtlar yerinde duruyor.");
+  maintenance = true;
+  let parked = "";
+  let closed = false;
+  try {
+    await waitForWrites();
+    await waitForBackupIdle();
+    const point = dbx.checkpointDatabase(db);
+    if (Number(point?.busy ?? 0) > 0) throw new HttpError(503, "Veritabanı meşgul. Kayıtlar yerinde duruyor.");
+    const closing = db;
+    db = null;
+    closed = true;
+    closing.close();
+    removeDatabaseSidecars(DATA);
+    parked = parkDatabaseFile(DATA);
+    reopenLive();
+    closed = false;
+    clearTransferMarker(DATA);
+    logLine(`Program boş açıldı. Önceki veritabanı duruyor: ${parked}`);
+    return { ok: true, needsSetup: true };
+  } catch (error) {
+    if (closed || !db) {
+      if (!fs.existsSync(DATA) && parked && fs.existsSync(parked)) {
+        try { fs.renameSync(parked, DATA); } catch { /* önceki dosya duruyor */ }
+      }
+      try {
+        reopenLive();
+        closed = false;
+      } catch (reopenError) {
+        logLine(`Veritabanı açılamadı: ${reopenError.message}`);
+        throw new HttpError(503, "Veritabanı kullanıma açılmadı. Önceki kayıtlar yedekte duruyor.");
+      }
+    }
+    if (error?.status) throw error;
+    logLine(error.message);
+    throw new HttpError(503, "Boş kurulum yapılmadı. Önceki kayıtlar duruyor.");
+  } finally {
+    if (db) maintenance = false;
+  }
+}
+
 async function runRestore(req) {
   const session = requireOwner(req);
   const body = await readBody(req);
@@ -1911,6 +1987,14 @@ async function handleApi(req, res) {
   activeApi += 1;
   try {
     const url = new URL(req.url, "http://local");
+    if (transferPending()) {
+      const allowed = (req.method === "GET" && url.pathname === "/api/status")
+        || (req.method === "POST" && (url.pathname === "/api/transfer-choice" || url.pathname === "/api/logout"));
+      if (!allowed) {
+        send(res, 409, { error: "Önce kayıt aktarımı seçilmeli." });
+        return;
+      }
+    }
     const match = matchRoute(req.method, url);
     if (!match) {
       send(res, 404, { error: "Bulunamadı." });
@@ -1992,9 +2076,21 @@ let pingTimer;
 let backupTimer;
 let checkpointTimer;
 
+function noteMissedBackup() {
+  try {
+    if (isBackupTime()) return;
+    const day = istanbulToday();
+    if (settings().get("last_backup_slot") === day) return;
+    settings().set("backup_missed_day", day);
+  } catch (error) {
+    logLine(`Eksik yedek notu yazılamadı: ${error.message}`);
+  }
+}
+
 async function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
+  noteMissedBackup();
   try {
     try { announcer?.close(); } catch { /* keşif kapandı */ }
     announcer = null;
@@ -2053,6 +2149,10 @@ if (startedDirectly) {
   process.on("SIGINT", () => shutdown("sinyal"));
   process.on("SIGTERM", () => shutdown("sinyal"));
   process.on("SIGBREAK", () => shutdown("sinyal"));
+  server.on("error", (error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
   server.listen(PORT, "0.0.0.0", () => {
     logLine("Veresiye hazır.");
     logLine(`Sürüm: ${APP_VERSION}`);
@@ -2071,6 +2171,6 @@ if (startedDirectly) {
     if (LOG_DIR) logLine(`Günlük klasörü: ${LOG_DIR}`);
     logLine(`Bu bilgisayar: http://127.0.0.1:${PORT}`);
     for (const url of lanUrls()) logLine(`Diğer bilgisayarlar: ${url}`);
-    logLine("Pencereyi kapatmayın. Yedek her akşam 18.15, son 30 kopya saklanır.");
+    logLine("Program açıkken yedek her akşam 18.15, son 30 kopya saklanır.");
   });
 }

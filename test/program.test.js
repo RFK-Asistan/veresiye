@@ -18,6 +18,8 @@ import {
   backupSlotDay,
   backTarget,
   connectionPlan,
+  MAIN_OFFLINE_BODY,
+  MAIN_OFFLINE_TITLE,
   enterAction,
   formHasDraft,
   relativeLabel,
@@ -40,6 +42,11 @@ test("bağlantı gelince form açıksa yazılanlar korunur", () => {
   assert.equal(connectionPlan({ sheet: "veresiye", modal: null }), "keep-form");
   assert.equal(connectionPlan({ sheet: "", modal: "patient" }), "keep-form");
   assert.equal(connectionPlan({ sheet: "", modal: null }), "reload");
+  assert.equal(MAIN_OFFLINE_TITLE, "ANA MAKİNEYE BAĞLANTI YOK");
+  assert.equal(MAIN_OFFLINE_BODY, "Veresiye işlemleri şu anda yapılamıyor. Ana makinenin açılmasını bekleyin.");
+  const page = fs.readFileSync(path.resolve("public", "app.js"), "utf8");
+  assert.equal(page.includes("yeniden denenecek"), false);
+  assert.equal(page.includes("İşlem kaydedilmedi"), true);
 });
 
 test("geri, kapatma ve enter güvenli yolu seçer", () => {
@@ -1812,7 +1819,7 @@ test("hizmet komutları otomatik başlar ve dolu portu ezmez", async () => {
   });
   assert.equal(def.port, 8733);
   assert.equal(def.listenHost, "0.0.0.0");
-  assert.equal(def.startType, "auto");
+  assert.equal(def.startType, "demand");
   assert.match(def.recovery, /restart/);
   assert.equal(def.dataFile, path.join(root, "data", "veresiye.db"));
   assert.equal(def.logDir, path.join("C:\\ProgramData", "Veresiye", "Loglar"));
@@ -1828,7 +1835,7 @@ test("hizmet komutları otomatik başlar ve dolu portu ezmez", async () => {
     "binPath=",
     "\"\\\"C:\\Program Files\\Veresiye\\hizmet\\VeresiyeHizmet.exe\\\" \\\"C:\\Program Files\\Veresiye\\hizmet\\veresiye.hizmet\\\"\"",
     "start=",
-    "auto",
+    "demand",
   ]);
   assert.equal(commands.create.join(" ").includes("cmd"), false);
   assert.match(commands.failure.join(" "), /restart\/5000/);
@@ -1868,13 +1875,13 @@ test("kayıtlı hizmet yalnızca kimliği doğrulanırsa korunur", () => {
   const absent = planServiceRegistration(def, 1060, "[SC] OpenService FAILED 1060");
   assert.equal(absent.action, "create");
   assert.deepEqual(absent.commands, []);
-  const kept = planServiceRegistration(def, 0, qc("AUTO_START"));
+  const kept = planServiceRegistration(def, 0, qc("DEMAND_START"));
   assert.equal(kept.action, "keep");
   assert.deepEqual(kept.commands, []);
-  const manual = planServiceRegistration(def, 0, qc("DEMAND_START"));
-  assert.equal(manual.action, "config");
-  assert.deepEqual(manual.commands, [installCommands(def).config]);
-  assert.equal(manual.commands.some((args) => ["create", "delete", "start", "stop"].includes(args[0])), false);
+  const automatic = planServiceRegistration(def, 0, qc("AUTO_START"));
+  assert.equal(automatic.action, "config");
+  assert.match(automatic.commands[0].join(" "), /demand/);
+  assert.equal(automatic.commands.some((args) => ["create", "delete", "start", "stop"].includes(args[0])), false);
   const otherPath = planServiceRegistration(def, 0, qc("AUTO_START", "\"C:\\Baska\\VeresiyeHizmet.exe\" \"C:\\Baska\\veresiye.hizmet\""));
   assert.equal(otherPath.action, "reject");
   assert.match(otherPath.reason, /başka bir programa ait/);

@@ -47,7 +47,18 @@ $manifest = Join-Path $Stage "hizmet\asInvoker.manifest"
 & $Csc /nologo /target:winexe /optimize+ /r:System.ServiceProcess.dll "/win32manifest:$manifest" "/out:$(Join-Path $Stage 'hizmet\VeresiyeHizmet.exe')" (Join-Path $Stage "hizmet\VeresiyeHizmet.cs")
 if ($LASTEXITCODE -ne 0) { throw "Hizmet programi derlenemedi." }
 $icon = Join-Path $Root "assets\veresiye.ico"
-& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
+$webRoot = Join-Path $Root "masaustu\lib"
+$webCore = Join-Path $webRoot "Microsoft.Web.WebView2.Core.dll"
+$webForms = Join-Path $webRoot "Microsoft.Web.WebView2.WinForms.dll"
+$webLoader = Join-Path $webRoot "WebView2Loader.dll"
+foreach ($dll in @($webCore, $webForms, $webLoader)) {
+  if (-not (Test-Path $dll)) { throw "WebView2 dosyasi yok: $dll" }
+  Copy-Item $dll $Stage
+  Copy-Item $dll (Join-Path $Stage "terminal")
+}
+& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'Veresiye.exe')" (Join-Path $Root "masaustu\VeresiyeMasaustu.cs")
+if ($LASTEXITCODE -ne 0) { throw "Masaustu programi derlenemedi." }
+& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
 if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
 
 & $Iscc "/DStage=$Stage" "/DOutDir=$Out" "/DAppVersion=$appVersion" "/DSetupName=$Ad" (Join-Path $PSScriptRoot "veresiye.iss")

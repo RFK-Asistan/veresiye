@@ -1,6 +1,8 @@
 import {
   backTarget,
   connectionPlan,
+  MAIN_OFFLINE_TITLE,
+  MAIN_OFFLINE_BODY,
   enterAction,
   formHasDraft,
   searchResultLines,
@@ -57,17 +59,21 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
 const money = (kurus) => formatMoney(kurus);
 
 async function api(path, options = {}) {
+  const method = options.method || "GET";
+  if (!state.online && method !== "GET") {
+    throw new Error(`${MAIN_OFFLINE_TITLE}. İşlem kaydedilmedi.`);
+  }
   let response;
   try {
     response = await fetch(path, {
       credentials: "same-origin",
       headers: options.body ? { "Content-Type": "application/json" } : undefined,
-      method: options.method || "GET",
+      method,
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch {
     setLink(false);
-    throw new Error("Bağlantı yok. İşlem sonucu belirsiz. Aynı kayıt yeniden denenecek.");
+    throw new Error(`${MAIN_OFFLINE_TITLE}. İşlem kaydedilmedi.`);
   }
   const data = await response.json().catch(() => ({}));
   if (response.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/me") && !path.startsWith("/api/logout")) {
@@ -133,12 +139,15 @@ async function boot() {
     status = await api("/api/status");
   } catch (error) {
     document.body.className = "auth";
+    setLink(false);
     $("#app").innerHTML = `<div class="auth-wrap"><div class="auth-card"><div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>${linkBar()}<p>${esc(error.message)}</p><button class="btn primary" type="button" id="retry-boot">Yeniden dene</button></div></div>`;
     $("#retry-boot").onclick = () => boot();
     return;
   }
   state.machines = status.machines || [];
   state.appVersion = String(status.appVersion || "");
+  if (status.transferChoice && !status.transferLocal) return renderTransferWait();
+  if (status.transferChoice) return renderTransferChoice();
   if (status.needsSetup) return renderSetup();
   if (fresh) return renderLogin();
   const me = await api("/api/me");
@@ -157,6 +166,67 @@ async function boot() {
     state.afterModal = showTasks;
     openReminders(reminders, true);
   } else showTasks();
+}
+
+function renderTransferChoice() {
+  document.body.className = "auth";
+  $("#app").innerHTML = `
+    <div class="auth-wrap"><div class="auth-card">
+      <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
+      ${versionLine()}
+      <p class="sub">Bir önceki veresiye kayıtlarınızı bu sürüme aktarmak istiyor musunuz?</p>
+      <p class="muted">Kurulumdan önce sabit diske yedek alındı. Evet derseniz önceki kayıtlar açılır. Hayır derseniz program boş açılır. İstediğiniz tarihli yedek daha sonra Ayarlar içinden geri yüklenebilir.</p>
+      <div class="choice-actions">
+        <button class="btn primary wide" type="button" id="transfer-yes">Evet</button>
+        <button class="btn ghost wide" type="button" id="transfer-no">Hayır</button>
+      </div>
+      <p class="error" id="form-error"></p>
+    </div></div>`;
+  setHint([["Evet", "Kayıtları aç"], ["Hayır", "Boş aç"]]);
+  $("#transfer-yes").onclick = () => sendTransferChoice(true);
+  $("#transfer-no").onclick = () => renderTransferDecline();
+}
+
+function renderTransferDecline() {
+  document.body.className = "auth";
+  $("#app").innerHTML = `
+    <div class="auth-wrap"><div class="auth-card">
+      <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
+      ${versionLine()}
+      <p class="sub">Program boş açılsın mı?</p>
+      <p class="muted">Önceki kayıtlar silinmez. Sabit diskteki yedekten en son yedeği veya istediğiniz tarihli yedeği bu sürüme aktarabilirsiniz.</p>
+      <div class="choice-actions">
+        <button class="btn danger wide" type="button" id="transfer-empty">Boş aç</button>
+        <button class="btn ghost wide" type="button" id="transfer-back">Vazgeç</button>
+      </div>
+      <p class="error" id="form-error"></p>
+    </div></div>`;
+  setHint([["Vazgeç", "Soruya dön"]]);
+  $("#transfer-empty").onclick = () => sendTransferChoice(false);
+  $("#transfer-back").onclick = () => renderTransferChoice();
+}
+
+function renderTransferWait() {
+  document.body.className = "auth";
+  $("#app").innerHTML = `
+    <div class="auth-wrap"><div class="auth-card">
+      <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
+      ${versionLine()}
+      <p class="sub">Kayıt aktarımı ana makinada seçilecek.</p>
+      <button class="btn primary wide" type="button" id="transfer-retry">Yenile</button>
+    </div></div>`;
+  setHint([]);
+  $("#transfer-retry").onclick = () => boot();
+}
+
+async function sendTransferChoice(accept) {
+  try {
+    await api("/api/transfer-choice", { method: "POST", body: { accept } });
+    await boot();
+  } catch (error) {
+    const slot = $("#form-error");
+    if (slot) slot.textContent = error.message;
+  }
 }
 
 function renderSetup() {
@@ -1815,12 +1885,45 @@ function linkBar() {
   return `<div id="link-bar" hidden></div>`;
 }
 
+let announcedOffline = false;
+
 function setLink(online) {
+  const restored = announcedOffline && online;
   state.online = online;
+  announcedOffline = !online;
+  const panel = $("#offline");
+  if (panel) {
+    panel.hidden = online;
+    const title = panel.querySelector("h1");
+    const body = panel.querySelector("p");
+    if (title) title.textContent = MAIN_OFFLINE_TITLE;
+    if (body) body.textContent = MAIN_OFFLINE_BODY;
+  }
+  document.body.classList.toggle("offline", !online);
   const bar = $("#link-bar");
-  if (!bar) return;
-  bar.hidden = online;
-  if (!online) bar.textContent = "Bağlantı yok. Yeniden denenecek. Yazdıklarınız duruyor.";
+  if (bar) bar.hidden = true;
+  if (restored) toast("Ana makineye bağlantı kuruldu.");
+}
+
+function watchLink() {
+  if (watchLink.timer) return;
+  watchLink.timer = setInterval(async () => {
+    if (watchLink.busy) return;
+    watchLink.busy = true;
+    try {
+      const response = await fetch("/api/status", { cache: "no-store" });
+      if (!response.ok) throw new Error("yok");
+      if (!state.online) {
+        setLink(true);
+        if (!state.me) await boot();
+        else await refreshAfterReconnect();
+      }
+    } catch {
+      if (state.online) setLink(false);
+    } finally {
+      watchLink.busy = false;
+    }
+  }, 2000);
 }
 
 let eventSource = null;
@@ -1854,8 +1957,7 @@ function connectSse() {
     const recover = linkWasDown;
     linkWasDown = false;
     setLink(true);
-    if (!recover) return;
-    toast("Bağlantı geldi. Bilgiler yenilendi.");
+    if (!recover || !state.me) return;
     await refreshAfterReconnect();
   };
   source.onerror = () => {
@@ -2441,6 +2543,9 @@ async function saveStaff() {
   });
 }
 
+watchLink();
 boot().catch((error) => {
+  document.body.className = "auth";
+  setLink(false);
   $("#app").innerHTML = `<p class="error">${esc(error.message)}</p>`;
 });
