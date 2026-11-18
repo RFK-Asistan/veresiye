@@ -491,20 +491,22 @@ test("sahip yedeği geri yükler, personel ve bozuk istek giremez", async () => 
     });
     assert.equal(restored.status, 200);
     assert.match(restored.data.message, /tamamlandı/);
-    const after = await call(8781, "/api/customers", { cookie });
+    assert.match(restored.data.message, /şifreleriniz aynı kaldı/);
+    assert.ok(restored.cookie, "geri yükleme yeni oturum çerezi vermeli");
+    const after = await call(8781, "/api/customers", { cookie: restored.cookie });
     assert.deepEqual(after.data.customers.map((row) => row.name), ["Eski Deneme"]);
     const safetyDir = path.join(server.root, "yedek", "GeriYukleme");
     const safetyName = fs.readdirSync(safetyDir).find((name) => name.endsWith(".db"));
     assert.equal(names(path.join(safetyDir, safetyName)).includes("Yeni Deneme"), true);
     const staff = await call(8781, "/api/staff", {
       method: "POST",
-      cookie,
+      cookie: restored.cookie,
       body: { displayName: "Gorevli", username: "gorevli", password: "personel", actionPassword: "yetkili" },
     });
     assert.equal(staff.status, 200);
     const desks = await call(8781, "/api/machines", {
       method: "POST",
-      cookie,
+      cookie: restored.cookie,
       body: { actionPassword: "yetkili", machines: { PC2: staff.data.id } },
     });
     assert.equal(desks.status, 200);
@@ -521,6 +523,72 @@ test("sahip yedeği geri yükler, personel ve bozuk istek giremez", async () => 
     assert.equal(denied.status, 403);
   } finally {
     await stopServer(server.child);
+  }
+});
+
+test("geri yükleme mevcut giriş şifresini korur ve oturumu sürdürür", async () => {
+  const mailFile = path.join(os.tmpdir(), `veresiye-geri-mail-${Date.now()}.jsonl`);
+  const server = startServer(8791, { VERESIYE_MAIL: "memory", VERESIYE_MAIL_FILE: mailFile });
+  try {
+    await server.ready;
+    const setup = await call(8791, "/api/setup", {
+      method: "POST",
+      body: {
+        displayName: "Eczaci",
+        username: "eczaci",
+        password: "eski1",
+        actionPassword: "yetkili",
+        email: "eczaci@gmail.com",
+        mailPassword: "mailpass",
+      },
+    });
+    assert.equal(setup.status, 200);
+    const cookie = setup.cookie;
+    const first = await call(8791, "/api/customers", {
+      method: "POST",
+      cookie,
+      body: { name: "Eski Kart", phone: "5321110088", note: "" },
+    });
+    assert.equal(first.status, 200);
+    const backup = await call(8791, "/api/backup", { method: "POST", cookie });
+    assert.equal(backup.status, 200);
+    const changed = await call(8791, "/api/password", {
+      method: "POST",
+      cookie,
+      body: { currentPassword: "eski1", newPassword: "yeni1" },
+    });
+    assert.equal(changed.status, 200);
+    const second = await call(8791, "/api/customers", {
+      method: "POST",
+      cookie,
+      body: { name: "Yeni Kart", phone: "5321110089", note: "" },
+    });
+    assert.equal(second.status, 200);
+    const restored = await call(8791, "/api/restore", {
+      method: "POST",
+      cookie,
+      body: { category: "manual", name: backup.data.name, actionPassword: "yetkili" },
+    });
+    assert.equal(restored.status, 200, JSON.stringify(restored.data));
+    assert.match(restored.data.message, /şifreleriniz aynı kaldı/);
+    assert.ok(restored.cookie);
+    const me = await call(8791, "/api/me", { cookie: restored.cookie });
+    assert.equal(me.data.user?.username, "eczaci");
+    const customers = await call(8791, "/api/customers", { cookie: restored.cookie });
+    assert.deepEqual(customers.data.customers.map((row) => row.name), ["Eski Kart"]);
+    const oldLogin = await call(8791, "/api/login", {
+      method: "POST",
+      body: { username: "eczaci", password: "eski1", machine: "Ana makina" },
+    });
+    assert.equal(oldLogin.status, 401);
+    const newLogin = await call(8791, "/api/login", {
+      method: "POST",
+      body: { username: "eczaci", password: "yeni1", machine: "Ana makina" },
+    });
+    assert.equal(newLogin.status, 200);
+  } finally {
+    await stopServer(server.child);
+    try { fs.rmSync(mailFile, { force: true }); } catch { /* yok */ }
   }
 });
 

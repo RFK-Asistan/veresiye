@@ -1872,6 +1872,52 @@ async function chooseTransfer(req) {
   }
 }
 
+function snapshotOwnerAuth(session) {
+  const user = dbx.findUser(db, session.id);
+  if (!user || user.role !== "owner" || !user.active) return null;
+  return {
+    username: user.username,
+    passwordHash: user.password_hash,
+    passwordSalt: user.password_salt,
+    actionHash: dbx.getSetting(db, "action_hash") || "",
+    actionSalt: dbx.getSetting(db, "action_salt") || "",
+    ownerEmail: dbx.getSetting(db, "owner_email") || "",
+    smtpPass: dbx.getSetting(db, "smtp_pass") || "",
+    machine: session.machine || ownerDeskName(),
+  };
+}
+
+function applyOwnerAuth(snapshot) {
+  if (!snapshot) return null;
+  let user = dbx.findUserByUsername(db, snapshot.username);
+  if (!user || user.role !== "owner" || !user.active) {
+    const owners = dbx.listUsers(db).filter((row) => row.role === "owner" && row.active);
+    user = owners.length === 1 ? dbx.findUser(db, owners[0].id) : null;
+  }
+  if (!user || user.role !== "owner" || !user.active) return null;
+  dbx.setUserPassword(db, user.id, snapshot.passwordHash, snapshot.passwordSalt);
+  if (snapshot.actionHash && snapshot.actionSalt) {
+    dbx.setSetting(db, "action_hash", snapshot.actionHash);
+    dbx.setSetting(db, "action_salt", snapshot.actionSalt);
+  }
+  if (snapshot.ownerEmail) dbx.setSetting(db, "owner_email", snapshot.ownerEmail);
+  if (snapshot.smtpPass) dbx.setSetting(db, "smtp_pass", snapshot.smtpPass);
+  return user;
+}
+
+function continueOwnerSession(user, machine) {
+  if (!user) return "";
+  const token = newToken();
+  dbx.createSession(db, {
+    token,
+    userId: user.id,
+    machine: machine || ownerDeskName(),
+    createdAt: nowIso(),
+    expiresAt: new Date(Date.now() + SESSION_MS).toISOString(),
+  });
+  return token;
+}
+
 async function runRestore(req) {
   const session = requireOwner(req);
   const body = await readBody(req);
@@ -1886,6 +1932,7 @@ async function runRestore(req) {
   maintenance = true;
   let closed = false;
   let usable = false;
+  const authSnapshot = snapshotOwnerAuth(session);
   try {
     await waitForWrites();
     await waitForBackupIdle();
@@ -1909,11 +1956,13 @@ async function runRestore(req) {
     db = result.db;
     closed = false;
     usable = true;
+    const owner = applyOwnerAuth(authSnapshot);
+    const token = continueOwnerSession(owner, authSnapshot?.machine || session.machine);
     const picked = listBackupCatalog(BACKUP_DIR);
     const chosen = [...picked.daily, ...picked.manual, ...picked.update, ...picked.legacy, ...picked.restore]
       .find((file) => file.name === String(body.name));
     try {
-      audit(session, {
+      audit(owner ? { ...session, id: owner.id, username: owner.username, display_name: owner.display_name } : session, {
         action: "yedek",
         entity: "backup",
         entityId: 0,
@@ -1923,7 +1972,15 @@ async function runRestore(req) {
     broadcast();
     const when = chosen ? `${chosen.date} ${chosen.time}` : String(body.name);
     logLine(`Geri yükleme tamamlandı: ${body.name}`);
-    return { ok: true, name: String(body.name), date: chosen?.date || "", time: chosen?.time || "", message: `Geri yükleme tamamlandı. ${when} yedeği açıldı.` };
+    const message = `Geri yükleme tamamlandı. ${when} yedeği açıldı. Giriş ve yetkili şifreleriniz aynı kaldı.`;
+    if (token) {
+      return {
+        status: 200,
+        headers: { "Set-Cookie": cookie(token) },
+        body: { ok: true, name: String(body.name), date: chosen?.date || "", time: chosen?.time || "", message },
+      };
+    }
+    return { ok: true, name: String(body.name), date: chosen?.date || "", time: chosen?.time || "", message };
   } catch (error) {
     if (error?.maintenance) {
       usable = false;
