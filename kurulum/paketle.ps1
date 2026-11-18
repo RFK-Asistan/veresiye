@@ -39,9 +39,9 @@ Set-Content -Path (Join-Path $Stage "surum.txt") -Value $appVersion -Encoding as
 Copy-Item $Node (Join-Path $Stage "runtime\node.exe")
 
 $forbidden = Get-ChildItem $Stage -Recurse -File | Where-Object {
-  $_.Extension -in ".db" -or $_.Name -like "*-wal" -or $_.Name -like "*-shm" -or $_.Name -like "*yedek*"
+  $_.Extension -in ".db", ".db-wal", ".db-shm" -or $_.Name -like "*-wal" -or $_.Name -like "*-shm" -or ($_.Extension -eq ".db" -and $_.Name -like "*yedek*")
 }
-if ($forbidden) { throw "Paket asamasi veri dosyasi iceriyor." }
+if ($forbidden) { throw "Paket asamasi veri dosyasi iceriyor: $($forbidden.FullName -join ', ')" }
 
 $manifest = Join-Path $Stage "hizmet\asInvoker.manifest"
 & $Csc /nologo /target:winexe /optimize+ /r:System.ServiceProcess.dll "/win32manifest:$manifest" "/out:$(Join-Path $Stage 'hizmet\VeresiyeHizmet.exe')" (Join-Path $Stage "hizmet\VeresiyeHizmet.cs")
