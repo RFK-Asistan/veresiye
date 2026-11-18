@@ -1,5 +1,5 @@
 param(
-  [string]$Ad = "Veresiye-Kurulum"
+  [string]$Ad = ""
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -14,6 +14,11 @@ if (-not (Test-Path $Csc)) { throw "csc bulunamadi." }
 if (-not (Test-Path $Node)) { throw "Node.js 24 bulunamadi." }
 $version = & $Node -v
 if ($version -notlike "v24.14.*") { throw "Node $version paket icin uygun degil." }
+
+$versionSource = Get-Content (Join-Path $Root "src\version.js") -Raw
+if ($versionSource -notmatch 'APP_VERSION = "([^"]+)"') { throw "Uygulama surumu okunamadi." }
+$appVersion = $Matches[1]
+if (-not $Ad) { $Ad = "Veresiye-$appVersion-Setup" }
 
 if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "src") | Out-Null
@@ -32,9 +37,6 @@ Copy-Item (Join-Path $Root "hizmet\asInvoker.manifest") (Join-Path $Stage "hizme
 Copy-Item (Join-Path $Root "terminal\VeresiyeTerminal.cs") (Join-Path $Stage "terminal")
 Copy-Item (Join-Path $Root "assets\veresiye.ico") (Join-Path $Stage "assets")
 Copy-Item (Join-Path $PSScriptRoot "Veresiye.url") $Stage
-$versionSource = Get-Content (Join-Path $Root "src\version.js") -Raw
-if ($versionSource -notmatch 'APP_VERSION = "([^"]+)"') { throw "Uygulama surumu okunamadi." }
-$appVersion = $Matches[1]
 Set-Content -Path (Join-Path $Stage "surum.txt") -Value $appVersion -Encoding ascii
 Copy-Item $Node (Join-Path $Stage "runtime\node.exe")
 
@@ -60,6 +62,8 @@ foreach ($dll in @($webCore, $webForms, $webLoader)) {
 if ($LASTEXITCODE -ne 0) { throw "Masaustu programi derlenemedi." }
 & $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
 if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
+
+Get-ChildItem $Out -File -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
 
 & $Iscc "/DStage=$Stage" "/DOutDir=$Out" "/DAppVersion=$appVersion" "/DSetupName=$Ad" (Join-Path $PSScriptRoot "veresiye.iss")
 if ($LASTEXITCODE -ne 0) { throw "Kurulum dosyasi olusturulamadi." }

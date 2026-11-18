@@ -8,7 +8,7 @@
   #define AppVersion "1.1.7"
 #endif
 #ifndef SetupName
-  #define SetupName "Veresiye-Kurulum"
+  #define SetupName "Veresiye-{#AppVersion}-Setup"
 #endif
 
 [Setup]
