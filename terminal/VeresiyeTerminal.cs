@@ -104,7 +104,7 @@ class Finder
         DirectoryInfo parent = Directory.GetParent(dir);
         string file = parent == null ? "" : Path.Combine(parent.FullName, "surum.txt");
         if (file != "" && File.Exists(file)) return File.ReadAllText(file).Trim();
-        return "1.1.5";
+        return "1.1.6";
     }
 
     static List<Found> Manual(Options options, string nonce, string version)

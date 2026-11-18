@@ -312,7 +312,7 @@ function renderShell() {
         <hr class="rule">
         ${owner ? nav("onay", "✓", "Onaylar", true) : ""}
         ${owner ? nav("islem", "📋", "İşlemler") : ""}
-        ${state.me.ownerDesk ? nav("ayar", "⚙️", "Ayarlar") : ""}
+        ${nav("ayar", "⚙️", "Ayarlar")}
         <div class="who"><strong>${esc(state.me.displayName)}</strong>${esc(state.me.machine)}</div>
         <button class="navbtn tiny" data-act="change-password" type="button">Şifre değiştir</button>
         <button class="navbtn" data-act="logout" type="button">↩ Çıkış</button>
@@ -962,7 +962,7 @@ function clockFromStamp(iso) {
 }
 
 function backupGroups(catalog, oldFiles, selectable) {
-  const data = catalog || { daily: [], manual: [], update: [], restore: [], safety: [], legacy: [] };
+  const data = catalog || { daily: [], manual: [], update: [], restore: [], safety: [], legacy: [], uninstall: [] };
   if (!catalog && oldFiles) {
     data.legacy = oldFiles.flatMap((file) => {
       const daily = /^veresiye-(\d{4}-\d{2}-\d{2})\.db$/.exec(file.name || "");
@@ -981,6 +981,7 @@ function backupGroups(catalog, oldFiles, selectable) {
   return [
     backupTable("Günlük yedekler", data.daily || [], "Günlük yedek yok.", selectable),
     backupTable("Elle yedekler", data.manual || [], "Elle yedek yok.", selectable),
+    backupTable("Kaldırma yedekleri", data.uninstall || [], "Kaldırma yedeği yok.", selectable),
     backupTable("Güncelleme yedekleri", updateRows, "Güncelleme yedeği yok.", selectable),
     backupTable("Eski yedekler", data.legacy || [], "Eski yedek yok.", selectable),
     backupTable("Geri yükleme güvenlik kopyaları", data.restore || [], "Geri yükleme güvenlik kopyası yok.", selectable),
@@ -990,7 +991,20 @@ function backupGroups(catalog, oldFiles, selectable) {
 async function ayarView() {
   const data = await api("/api/settings");
   const owner = state.me.role === "owner";
+  const ownerDesk = Boolean(state.me.ownerDesk);
   const keep = data.backupKeep || { days: 30, dailyCount: 30, manualCount: 10 };
+  if (!owner) {
+    return `
+    <h2>Ayarlar</h2>
+    <div class="panel">
+      <h3>Giriş şifresi</h3>
+      <p class="muted">${esc(state.me.displayName)} · ${esc(state.me.machine)}. Kendi giriş şifrenizi buradan değiştirebilirsiniz.</p>
+      <button class="btn primary" type="button" data-act="change-password">Şifre değiştir</button>
+    </div>
+    <div class="panel"><h3>Kısayollar</h3>
+      <p><kbd>Çift tık</kbd> ekstre açar · <kbd>Hasta Ekle</kbd> yeni hasta açar · ekstrede ismin altındaki <kbd>+</kbd> yakın ekler · <kbd>F8</kbd> içerik · <kbd>F12</kbd> yakın · <kbd>Enter</kbd> kaydeder</p>
+    </div>`;
+  }
   return `
     <h2>Ayarlar</h2>
     <div class="panel">
@@ -1001,11 +1015,17 @@ async function ayarView() {
       <p class="muted">Veri: ${esc(data.dataFile || "-")}</p>
       <p class="muted">Yedek: ${esc(data.backupDir)}</p>
       ${data.backupMirrorDir ? `<p class="muted">İkinci yedek kopyası: ${esc(data.backupMirrorDir)}</p>` : ""}
-      ${owner ? `<button class="btn" type="button" data-act="backup-now">Şimdi yedekle</button>` : ""}
-      ${owner && data.restoreReady ? `<h3>Yedekten geri yükle</h3>` : ""}
-      ${owner ? backupGroups(data.backupCatalog, data.backups, Boolean(data.restoreReady)) : ""}
+      ${ownerDesk ? `<button class="btn" type="button" data-act="backup-now">Şimdi yedekle</button>` : ""}
+      ${ownerDesk && data.restoreReady ? `<h3>Yedekten geri yükle</h3>
+      <p class="muted">Program kaldırılırken alınan yedekler de burada görünür. Geri yükleme tüm kayıtları o yedeğin haline getirir.</p>` : ""}
+      ${ownerDesk ? backupGroups(data.backupCatalog, data.backups, Boolean(data.restoreReady)) : ""}
     </div>
-    ${owner ? `<div class="panel"><h3>Yetkili güvenlik</h3>
+    <div class="panel">
+      <h3>Giriş şifresi</h3>
+      <p class="muted">Kendi giriş şifrenizi değiştirin.</p>
+      <button class="btn" type="button" data-act="change-password">Şifre değiştir</button>
+    </div>
+    ${ownerDesk ? `<div class="panel"><h3>Yetkili güvenlik</h3>
       <p class="muted">Yetkili şifre değişimi yalnız e-posta doğrulama kodu ile yapılır. Personel girişleri buradan yönetilir.</p>
       <label><span>Yetkili e-posta</span><input id="owner-email" type="email" value="${esc(data.ownerEmail || "")}"></label>
       <button class="btn" type="button" data-act="save-owner-email">E-postayı kaydet</button>

@@ -56,8 +56,11 @@ test("kurulum masaüstü kısayolunu yeniler, eskiyi siler ve ikinci kez çoğal
   assert.deepEqual(names(user), []);
   assert.deepEqual(names(common), ["Veresiye.lnk"]);
   const shortcut = readShortcut(plan.create.path);
-  assert.equal(shortcut.target, plan.create.target);
-  assert.equal(shortcut.icon, `${plan.create.icon},0`);
+  assert.equal(path.basename(shortcut.target).toLowerCase(), "veresiye.exe");
+  assert.equal(fs.existsSync(shortcut.target), true);
+  assert.equal(fs.existsSync(plan.create.target), true);
+  assert.equal(fs.statSync(shortcut.target).ino, fs.statSync(plan.create.target).ino);
+  assert.match(shortcut.icon.toLowerCase(), /veresiye\.ico,0$/);
   assert.equal(fs.existsSync(path.join(user, "Veresiye.url")), false);
   assert.equal(fs.existsSync(path.join(common, "Veresiye.url")), false);
 
@@ -66,8 +69,9 @@ test("kurulum masaüstü kısayolunu yeniler, eskiyi siler ve ikinci kez çoğal
   assert.deepEqual(names(user), []);
   assert.deepEqual(names(common), ["Veresiye.lnk"]);
   const again = readShortcut(plan.create.path);
-  assert.equal(again.target, plan.create.target);
-  assert.equal(again.icon, `${plan.create.icon},0`);
+  assert.equal(path.basename(again.target).toLowerCase(), "veresiye.exe");
+  assert.equal(fs.statSync(again.target).ino, fs.statSync(plan.create.target).ino);
+  assert.match(again.icon.toLowerCase(), /veresiye\.ico,0$/);
 
   const refresh = iconRefreshCommand([plan.create.target, plan.create.icon, plan.create.path]);
   assert.match(refresh, /ie4uinit\.exe/);
@@ -82,5 +86,5 @@ test("kurulum masaüstü kısayolunu yeniler, eskiyi siler ve ikinci kez çoğal
   assert.match(script, /IconFilename: "\{app\}\\assets\\veresiye\.ico"/);
   assert.match(fs.readFileSync(path.resolve("kurulum", "paketle.ps1"), "utf8"), /win32icon/);
   assert.match(fs.readFileSync(path.resolve("masaustu", "VeresiyeMasaustu.cs"), "utf8"), /ExtractAssociatedIcon/);
-  assert.equal(fs.readFileSync(path.resolve("src", "version.js"), "utf8").includes('APP_VERSION = "1.1.5"'), true);
+  assert.equal(fs.readFileSync(path.resolve("src", "version.js"), "utf8").includes('APP_VERSION = "1.1.6"'), true);
 });

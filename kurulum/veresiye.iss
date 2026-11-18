@@ -5,7 +5,7 @@
   #error OutDir tanimli degil
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.1.5"
+  #define AppVersion "1.1.6"
 #endif
 #ifndef SetupName
   #define SetupName "Veresiye-Kurulum"
@@ -75,6 +75,7 @@ Name: "{group}\Veresiye"; Filename: "{app}\terminal\VeresiyeTerminal.exe"; IconF
 
 [UninstallRun]
 Filename: "{app}\runtime\node.exe"; Parameters: "--disable-warning=ExperimentalWarning src\service-control.js durdur"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "durdur"; Components: ana
+Filename: "{app}\runtime\node.exe"; Parameters: "--disable-warning=ExperimentalWarning src\kaldir-yedek.js"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "kaldiryedek"; Components: ana
 Filename: "{app}\runtime\node.exe"; Parameters: "--disable-warning=ExperimentalWarning src\service-control.js kaldir"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "kaldir"; Components: ana
 
 [Code]

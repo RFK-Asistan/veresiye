@@ -15,6 +15,12 @@ export function programDataRoot(env = process.env) {
   return path.join(base, "Veresiye");
 }
 
+export function uninstallBackupDir(env = process.env) {
+  const home = env.USERPROFILE || env.HOME || "";
+  if (!home) return null;
+  return path.join(home, "Documents", "Veresiye-Kaldirma-Yedekleri");
+}
+
 export function isInstalledRoot(root, env = process.env) {
   const dirs = [env.ProgramFiles, env["ProgramFiles(x86)"]].filter(Boolean);
   return dirs.some((dir) => insideDir(root, dir));

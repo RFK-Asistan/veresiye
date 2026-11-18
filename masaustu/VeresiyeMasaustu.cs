@@ -51,11 +51,18 @@ class OwnedServer
 {
     readonly Process process;
     public readonly bool Started;
+    public readonly bool Attached;
 
-    OwnedServer(Process process)
+    OwnedServer(Process process, bool attached)
     {
         this.process = process;
         Started = process != null;
+        Attached = attached;
+    }
+
+    public bool Ready
+    {
+        get { return Started || Attached; }
     }
 
     public static bool StatusReady(int port)
@@ -78,17 +85,14 @@ class OwnedServer
     public static OwnedServer Start(LaunchOptions options, out string error)
     {
         error = "";
-        if (StatusReady(options.Port))
-        {
-            error = "Bu port kullan\u0131mda. \u0130kinci sunucu a\u00e7\u0131lmad\u0131.";
-            return new OwnedServer(null);
-        }
+        // Windows hizmeti veya ba\u015fka a\u00e7\u0131k sunucu varsa ikinci sunucu a\u00e7ma; pencereyi ona ba\u011fla.
+        if (StatusReady(options.Port)) return new OwnedServer(null, true);
         string node = options.NodePath();
         string server = Path.Combine(options.Root, "src", "server.js");
         if (node == "" || !File.Exists(node) || !File.Exists(server))
         {
             error = "Sunucu dosyas\u0131 bulunamad\u0131. Veresiye ekran\u0131 a\u00e7\u0131lmad\u0131.";
-            return new OwnedServer(null);
+            return new OwnedServer(null, false);
         }
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = node;
@@ -110,7 +114,7 @@ class OwnedServer
         catch (Exception ex)
         {
             error = "Sunucu a\u00e7\u0131lamad\u0131. " + ex.Message;
-            return new OwnedServer(null);
+            return new OwnedServer(null, false);
         }
         started.OutputDataReceived += delegate { };
         started.ErrorDataReceived += delegate { };
@@ -122,19 +126,20 @@ class OwnedServer
             if (started.HasExited)
             {
                 error = "Sunucu a\u00e7\u0131lamadan kapand\u0131. Veresiye ekran\u0131 a\u00e7\u0131lmad\u0131.";
-                return new OwnedServer(null);
+                return new OwnedServer(null, false);
             }
-            if (StatusReady(options.Port)) return new OwnedServer(started);
+            if (StatusReady(options.Port)) return new OwnedServer(started, false);
             Thread.Sleep(200);
         }
         try { started.Kill(); } catch { }
         error = "Sunucu haz\u0131r olmad\u0131. Veresiye ekran\u0131 a\u00e7\u0131lmad\u0131.";
-        return new OwnedServer(null);
+        return new OwnedServer(null, false);
     }
 
     public void Stop()
     {
-        if (process == null) return;
+        // Hizmete ba\u011fl\u0131 a\u00e7\u0131ld\u0131ysa pencere kapan\u0131nca sunucuyu kapatma.
+        if (Attached || process == null) return;
         try
         {
             if (!process.HasExited)
@@ -254,7 +259,7 @@ class Program
             }
             string error;
             OwnedServer server = OwnedServer.Start(options, out error);
-            if (!server.Started)
+            if (!server.Ready)
             {
                 MessageBox.Show(error, "Veresiye", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;

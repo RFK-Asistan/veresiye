@@ -3,7 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { backupSlotDay, daysBetween, isBackupTime, istanbulParts, istanbulToday } from "../public/format.js";
-import { removeDatabaseSidecars } from "./paths.js";
+import { removeDatabaseSidecars, uninstallBackupDir } from "./paths.js";
 import { SCHEMA_VERSION } from "./version.js";
 
 const DAILY_NAME = /^veresiye-gunluk-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?\.db$/;
@@ -13,7 +13,8 @@ const LEGACY_MANUAL = /^veresiye-(\d{4}-\d{2}-\d{2})-(\d{4})-elle\.db$/;
 const SAFETY_NAME = /^veresiye-(?:guncelleme|sema|geri-yukleme)-.+\.db$/;
 const UPDATE_NAME = /^veresiye-(?:guncelleme|sema)-.+\.db$/;
 const RESTORE_NAME = /^veresiye-geri-yukleme-.+\.db$/;
-const RESTORE_CATEGORIES = new Set(["daily", "manual", "update", "legacy", "restore"]);
+const UNINSTALL_NAME = /^veresiye-kaldirma-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?\.db$/;
+const RESTORE_CATEGORIES = new Set(["daily", "manual", "update", "legacy", "restore", "uninstall"]);
 
 export function backupFolders(dir) {
   return {
@@ -524,14 +525,17 @@ export function assertRestoreSource(dir, category, name) {
     throw new Error("Yedek dosyası seçilemedi.");
   }
   const folders = backupFolders(dir);
+  const uninstallDir = uninstallBackupDir();
   const rules = {
     daily: { folder: folders.daily, pattern: DAILY_NAME },
     manual: { folder: folders.manual, pattern: MANUAL_NAME },
     update: { folder: folders.safety, pattern: UPDATE_NAME },
     restore: { folder: folders.restore, pattern: RESTORE_NAME },
+    uninstall: { folder: uninstallDir, pattern: UNINSTALL_NAME },
     legacy: { folder: dir, pattern: null },
   };
   const rule = rules[label];
+  if (!rule || (label === "uninstall" && !uninstallDir)) throw new Error("Yedek kategorisi geçersiz.");
   const allowed = label === "legacy"
     ? (LEGACY_DAILY.test(fileName) || LEGACY_MANUAL.test(fileName))
     : rule.pattern.test(fileName);
@@ -636,12 +640,13 @@ function describeBackup(file, name, kind) {
   const stat = fs.statSync(file);
   const daily = DAILY_NAME.exec(name);
   const manual = MANUAL_NAME.exec(name);
+  const uninstall = UNINSTALL_NAME.exec(name);
   const legacyDaily = LEGACY_DAILY.exec(name);
   const legacyManual = LEGACY_MANUAL.exec(name);
   let date = "";
   let time = "";
-  if (daily || manual) {
-    const match = daily || manual;
+  if (daily || manual || uninstall) {
+    const match = daily || manual || uninstall;
     date = match[1];
     time = `${match[2].slice(0, 2)}:${match[2].slice(2, 4)}:${match[2].slice(4, 6)}`;
   } else if (legacyDaily) {
@@ -681,6 +686,8 @@ export function listBackupCatalog(dir) {
     ...rootFiles.filter((name) => UPDATE_NAME.test(name)).map((name) => describeBackup(path.join(dir, name), name, "update")),
   ];
   const restore = fileRows(folders.restore, RESTORE_NAME, "restore");
+  const uninstallDir = uninstallBackupDir();
+  const uninstall = uninstallDir ? fileRows(uninstallDir, UNINSTALL_NAME, "uninstall") : [];
   const byNewest = (left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`) || right.mtime.localeCompare(left.mtime);
   const safety = [...update, ...restore];
   return {
@@ -690,6 +697,7 @@ export function listBackupCatalog(dir) {
     restore: restore.sort(byNewest),
     safety: safety.sort(byNewest),
     legacy: legacy.sort(byNewest),
+    uninstall: uninstall.sort(byNewest),
   };
 }
 
