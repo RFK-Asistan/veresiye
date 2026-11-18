@@ -91,7 +91,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   assert.equal(rows.some((row) => row.source === "public\\*" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "runtime\\node.exe" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "surum.txt" && row.components === "ana or terminal"), true);
-  assert.match(script, /#define AppVersion "1\.1\.6"/);
+  assert.match(script, /#define AppVersion "1\.1\.7"/);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-kurulum-"));
   const appDir = path.join(root, "Program Files", "Veresiye");
@@ -105,7 +105,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
     const status = await waitReady(child);
     assert.equal(status.needsSetup, true);
     assert.equal(status.schemaVersion, 2);
-    assert.equal(status.appVersion, "1.1.6");
+    assert.equal(status.appVersion, "1.1.7");
     const setup = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

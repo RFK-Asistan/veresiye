@@ -794,11 +794,18 @@ const routes = [
     if (username.length < 3) throw new HttpError(400, "Kullanıcı adı en az 3 karakter olmalı.");
     if (password.length < 4 || actionPassword.length < 4) throw new HttpError(400, "Şifreler en az 4 karakter olmalı.");
     if (password === actionPassword) throw new HttpError(400, "Giriş şifresi ile yetkili şifresi farklı olmalı.");
-    if (!isValidEmail(email)) throw new HttpError(400, "Geçerli bir yetkili e-posta adresi yazın.");
-    if (!resolveSmtpTarget(email).host && mailer.mode !== "memory") {
-      throw new HttpError(400, "Bu e-posta için posta sunucusu desteklenmiyor. Gmail, Outlook veya Yandex kullanın.");
+    // E-posta bilgileri isteğe bağlı; Ayarlar'dan sonra da girilebilir.
+    if (email) {
+      if (!isValidEmail(email)) throw new HttpError(400, "Geçerli bir yetkili e-posta adresi yazın.");
+      if (!resolveSmtpTarget(email).host && mailer.mode !== "memory") {
+        throw new HttpError(400, "Bu e-posta için posta sunucusu desteklenmiyor. Gmail, Outlook veya Yandex kullanın.");
+      }
+    } else if (mailPassword) {
+      throw new HttpError(400, "E-posta gönderim şifresi için önce yetkili e-posta yazın.");
     }
-    if (mailPassword.length < 4) throw new HttpError(400, "E-posta gönderim şifresi en az 4 karakter olmalı.");
+    if (mailPassword && mailPassword.length < 4) {
+      throw new HttpError(400, "E-posta gönderim şifresi en az 4 karakter olmalı.");
+    }
     const login = hashPassword(password);
     const action = hashPassword(actionPassword);
     const createdAt = nowIso();
@@ -812,8 +819,8 @@ const routes = [
     });
     dbx.setSetting(db, "action_hash", action.hash);
     dbx.setSetting(db, "action_salt", action.salt);
-    dbx.setSetting(db, "owner_email", email);
-    dbx.setSetting(db, "smtp_pass", mailPassword);
+    if (email) dbx.setSetting(db, "owner_email", email);
+    if (mailPassword) dbx.setSetting(db, "smtp_pass", mailPassword);
     clearActionResetChallenge();
     const token = newToken();
     dbx.createSession(db, {

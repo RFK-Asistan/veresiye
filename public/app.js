@@ -241,9 +241,9 @@ function renderSetup() {
       <label><span>Kullanıcı adı</span><input name="username" required autocomplete="username"></label>
       <label><span>Giriş şifresi</span><input name="password" type="password" required></label>
       <label><span>Yetkili şifresi</span><input name="actionPassword" type="password" required></label>
-      <label><span>Yetkili e-posta</span><input name="email" type="email" required autocomplete="email" placeholder="ornek@gmail.com"></label>
-      <label><span>E-posta gönderim şifresi</span><input name="mailPassword" type="password" required></label>
-      <p class="muted">Gmail/Outlook uygulama şifresi. Yetkili şifre değişiminde doğrulama kodu bu adrese gönderilir.</p>
+      <label><span>Yetkili e-posta (isteğe bağlı)</span><input name="email" type="email" autocomplete="email" placeholder="ornek@gmail.com"></label>
+      <label><span>E-posta gönderim şifresi (isteğe bağlı)</span><input name="mailPassword" type="password"></label>
+      <p class="muted">E-posta bilgilerini şimdi boş bırakabilirsiniz. Sonra Ayarlar’dan girilir. Yetkili şifre değişiminde doğrulama kodu bu adrese gider.</p>
       <p class="error" id="form-error"></p>
       <button class="btn primary wide" type="submit">Kurulumu bitir (Enter)</button>
     </form></div>`;

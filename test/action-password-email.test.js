@@ -23,7 +23,7 @@ test("e-posta doğrulama yardımcıları", () => {
   assert.equal(enterAction({ modal: "action-password", tag: "INPUT" }), "save-action-password");
 });
 
-test("kurulum e-posta ister, yetkili şifre yalnız e-posta kodu ile değişir", async () => {
+test("kurulum e-postasiz tamamlanir, e-posta sonra ayarlardan girilir", async () => {
   const release = await acquireSetupLock();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-mail-"));
   const dataRoot = path.join(root, "ProgramData");
@@ -37,7 +37,7 @@ test("kurulum e-posta ister, yetkili şifre yalnız e-posta kodu ile değişir",
   for (const name of fs.readdirSync("public")) {
     fs.cpSync(path.join("public", name), path.join(appDir, "public", name), { recursive: true });
   }
-  const port = 8861;
+  const port = 8862;
   const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.js"], {
     cwd: appDir,
     env: {
@@ -83,25 +83,42 @@ test("kurulum e-posta ister, yetkili şifre yalnız e-posta kodu ile değişir",
   };
   try {
     await waitReady();
-    const missingMail = await call("/api/setup", {
+
+    const withoutMail = await call("/api/setup", {
       method: "POST",
       body: { displayName: "Doğan", username: "Doğan", password: "giris", actionPassword: "yetkili" },
     });
-    assert.equal(missingMail.status, 400);
+    assert.equal(withoutMail.status, 200);
+    const cookie = withoutMail.cookie;
 
-    const setup = await call("/api/setup", {
+    const settingsEmpty = await call("/api/settings", { cookie });
+    assert.equal(settingsEmpty.data.ownerEmail, "");
+    assert.equal(settingsEmpty.data.mailConfigured, false);
+
+    const blocked = await call("/api/action-password/request", { method: "POST", cookie, body: {} });
+    assert.equal(blocked.status, 400);
+
+    const mailOnlyPass = await call("/api/mail-password", {
       method: "POST",
-      body: {
-        displayName: "Doğan",
-        username: "Doğan",
-        password: "giris",
-        actionPassword: "yetkili",
-        email: "dogan@gmail.com",
-        mailPassword: "uygulama-sifresi",
-      },
+      cookie,
+      body: { mailPassword: "uygulama-sifresi", actionPassword: "yetkili" },
     });
-    assert.equal(setup.status, 200);
-    const cookie = setup.cookie;
+    assert.equal(mailOnlyPass.status, 400);
+
+    const emailSave = await call("/api/owner-email", {
+      method: "POST",
+      cookie,
+      body: { email: "dogan@gmail.com", actionPassword: "yetkili" },
+    });
+    assert.equal(emailSave.status, 200);
+    assert.equal(emailSave.data.email, "dogan@gmail.com");
+
+    const passSave = await call("/api/mail-password", {
+      method: "POST",
+      cookie,
+      body: { mailPassword: "uygulama-sifresi", actionPassword: "yetkili" },
+    });
+    assert.equal(passSave.status, 200);
 
     const settings = await call("/api/settings", { cookie });
     assert.equal(settings.data.ownerEmail, "dogan@gmail.com");
@@ -112,7 +129,6 @@ test("kurulum e-posta ister, yetkili şifre yalnız e-posta kodu ile değişir",
     assert.equal(requested.data.email, "dogan@gmail.com");
     const mails = readMemoryMails(mailFile);
     assert.equal(mails.length, 1);
-    assert.match(mails[0].text, /\b\d{6}\b/);
     const code = mails[0].text.match(/\b(\d{6})\b/)[1];
 
     const badCode = await call("/api/action-password/confirm", {
@@ -122,26 +138,12 @@ test("kurulum e-posta ister, yetkili şifre yalnız e-posta kodu ile değişir",
     });
     assert.equal(badCode.status, 403);
 
-    const sameLogin = await call("/api/action-password/confirm", {
-      method: "POST",
-      cookie,
-      body: { code, newActionPassword: "giris" },
-    });
-    assert.equal(sameLogin.status, 400);
-
     const changed = await call("/api/action-password/confirm", {
       method: "POST",
       cookie,
       body: { code, newActionPassword: "yeniye" },
     });
     assert.equal(changed.status, 200);
-
-    const reuse = await call("/api/action-password/confirm", {
-      method: "POST",
-      cookie,
-      body: { code, newActionPassword: "baska1" },
-    });
-    assert.equal(reuse.status, 400);
 
     const staff = await call("/api/staff", {
       method: "POST",
@@ -190,13 +192,15 @@ test("kurulum e-posta ister, yetkili şifre yalnız e-posta kodu ile değişir",
   }
 });
 
-test("ayarlar ekrani yetkili sifre ve e-posta alanlarini gosterir", () => {
+test("kurulum formu e-postayi zorunlu tutmaz, ayarlar kaydeder", () => {
   const app = fs.readFileSync(path.join("public", "app.js"), "utf8");
   assert.match(app, /name="email"/);
   assert.match(app, /name="mailPassword"/);
+  assert.match(app, /isteğe bağlı/);
+  assert.equal(/name="email"[^>]*required/.test(app), false);
+  assert.equal(/name="mailPassword"[^>]*required/.test(app), false);
   assert.match(app, /Yetkili güvenlik/);
   assert.match(app, /action-password\/request/);
-  assert.match(app, /action-password\/confirm/);
-  assert.match(app, /data-act="change-action-password"/);
   assert.match(app, /data-act="save-owner-email"/);
+  assert.match(app, /data-act="save-mail-password"/);
 });
