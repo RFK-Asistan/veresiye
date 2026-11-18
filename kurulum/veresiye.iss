@@ -373,8 +373,17 @@ end;
 procedure CloseDesktopHost;
 var
   ResultCode: Integer;
+  AppNode: String;
+  Cmd: String;
 begin
-  Exec('taskkill.exe', '/IM Veresiye.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM Veresiye.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM VeresiyeTerminal.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  AppNode := ExpandConstant('{app}\runtime\node.exe');
+  if AppNode <> '' then
+  begin
+    Cmd := 'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq ''' + AppNode + ''' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400';
+    Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + Cmd + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;
 
 function EnsureServiceRunning: Boolean;
