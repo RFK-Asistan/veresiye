@@ -50,7 +50,7 @@ test("eski hasta kaydı, notu ve veresiye hareketi adres sütunu eklenince durur
   legacyFile(file);
   const db = openDatabase(file, { backupDir });
   try {
-    assert.equal(schemaVersion(db), 2);
+    assert.equal(schemaVersion(db), 4);
     const row = db.prepare("SELECT name, phone, note, given_name, surname, address FROM customers WHERE id = 1").get();
     assert.equal(row.name, "Ali Can");
     assert.equal(row.phone, "5321245697");

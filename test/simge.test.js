@@ -63,6 +63,7 @@ test("simge yuvarlatılmış köşeli ve gerekli çözünürlükleri taşır", (
   }
   const page = fs.readFileSync(path.resolve("public", "app.js"), "utf8");
   assert.equal(page.includes("Eczane veresiye defteri"), false);
-  assert.equal(page.includes("Eczane Veresiye Defteri"), true);
+  assert.equal(page.includes("Eczane Veresiye Defteri"), false);
+  assert.equal(page.includes("Veresiye Defteri"), true);
   assert.equal(page.includes("© 2026 Veresiye. Tüm hakları saklıdır."), true);
 });

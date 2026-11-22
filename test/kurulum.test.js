@@ -18,14 +18,16 @@ function sourceRows(script) {
   return rows;
 }
 
-function startServer(appDir, dataRoot) {
+function startServer(appDir, dataRoot, extra = {}) {
   const env = {
     ...process.env,
     ProgramFiles: path.dirname(appDir),
     "ProgramFiles(x86)": path.dirname(appDir),
     ProgramData: dataRoot,
+    VERESIYE_LISANS_BUGUN: "2026-11-20",
     VERESIYE_PORT: String(HTTP_PORT),
     VERESIYE_DISCOVER_PORT: String(DISCOVER_PORT),
+    ...extra,
   };
   delete env.VERESIYE_DATA;
   delete env.VERESIYE_BACKUP;
@@ -91,7 +93,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   assert.equal(rows.some((row) => row.source === "public\\*" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "runtime\\node.exe" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "surum.txt" && row.components === "ana or terminal"), true);
-  assert.match(script, /#define AppVersion "1\.1\.7"/);
+  assert.match(script, /#define AppVersion "1\.1\.9"/);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-kurulum-"));
   const appDir = path.join(root, "Program Files", "Veresiye");
@@ -100,18 +102,28 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   fs.cpSync(path.resolve("src"), path.join(appDir, "src"), { recursive: true });
   fs.cpSync(path.resolve("public"), path.join(appDir, "public"), { recursive: true });
 
-  const child = startServer(appDir, dataRoot);
+  const katalog = path.join(root, "lisans-katalog");
+  fs.mkdirSync(katalog, { recursive: true });
+  fs.copyFileSync("D:\\Lisans-Yönetim\\LY-2026-000001.lic.json", path.join(katalog, "LY-2026-000001.lic.json"));
+  const child = startServer(appDir, dataRoot, { VERESIYE_LISANS_KAYNAK: katalog });
   try {
     const status = await waitReady(child);
     assert.equal(status.needsSetup, true);
-    assert.equal(status.schemaVersion, 2);
-    assert.equal(status.appVersion, "1.1.7");
+    assert.equal(status.schemaVersion, 4);
+    assert.equal(status.appVersion, "1.1.9");
     const setup = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" }),
     });
     const cookie = (setup.headers.getSetCookie?.() || [])[0].split(";")[0];
+    const aktif = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/lisans/aktive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ numara: "LY-2026-000001" }),
+    });
+    const aktifGovde = await aktif.text();
+    assert.equal(aktif.status, 200, `${child.log()}\n${aktifGovde}`);
     const created = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/customers`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -125,7 +137,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   const fresh = new DatabaseSync(dbFile, { readOnly: true });
   assert.equal(Number(fresh.prepare("SELECT COUNT(*) AS n FROM customers").get().n), 1);
   assert.equal(Number(fresh.prepare("SELECT COUNT(*) AS n FROM users").get().n), 1);
-  assert.equal(Number(fresh.prepare("PRAGMA user_version").get().user_version), 2);
+  assert.equal(Number(fresh.prepare("PRAGMA user_version").get().user_version), 4);
   assert.equal(fresh.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   fresh.close();
 

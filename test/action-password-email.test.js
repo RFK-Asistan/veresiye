@@ -192,12 +192,13 @@ test("kurulum e-postasiz tamamlanir, e-posta sonra ayarlardan girilir", async ()
   }
 });
 
-test("kurulum formu e-postayi zorunlu tutmaz, ayarlar kaydeder", () => {
+test("ilk kurulum e-posta ve telefonu ister, gönderim şifresi isteğe bağlı kalır", () => {
   const app = fs.readFileSync(path.join("public", "app.js"), "utf8");
-  assert.match(app, /name="email"/);
+  assert.match(app, /name="email"[^>]*required/);
+  assert.match(app, /name="telefon"[^>]*required/);
+  assert.match(app, /name="firmaAdi"[^>]*required/);
   assert.match(app, /name="mailPassword"/);
   assert.match(app, /isteğe bağlı/);
-  assert.equal(/name="email"[^>]*required/.test(app), false);
   assert.equal(/name="mailPassword"[^>]*required/.test(app), false);
   assert.match(app, /Yetkili güvenlik/);
   assert.match(app, /action-password\/request/);

@@ -16,6 +16,7 @@ import {
   formatPhone,
   formatStamp,
   formatYmd,
+  fold,
   istanbulToday,
   monthStart,
   freshLaunch,
@@ -29,8 +30,9 @@ const state = {
   me: null,
   view: "home",
   card: null,
-  entry: { memberId: null, content: "", autoRound: true },
+  entry: { memberId: null, content: "", icerikNotu: "", autoRound: true },
   payMode: "",
+  sadecePasif: false,
   modal: null,
   gate: null,
   listIndex: 0,
@@ -147,9 +149,16 @@ async function boot() {
   }
   state.machines = status.machines || [];
   state.appVersion = String(status.appVersion || "");
+  state.lisans = status.lisans || null;
+  state.kurulumYedekleri = status.kurulumYedekleri || [];
+  state.kurulumYedekten = Boolean(status.kurulumYedekten);
+  state.girisYenilendi = status.girisYenilendi || "";
   if (status.transferChoice && !status.transferLocal) return renderTransferWait();
   if (status.transferChoice) return renderTransferChoice();
+  if (status.kurulumSecimi) return renderKurulumVeri();
   if (status.needsSetup) return renderSetup();
+  const erteleme = sessionStorage.getItem("lisans-ertele") === "1" && state.lisans?.belgeVar;
+  if (lisansKapisiGerekli() && !erteleme) return renderAktivasyon();
   if (fresh) return renderLogin();
   const me = await api("/api/me");
   if (!me.user) return renderLogin();
@@ -180,12 +189,69 @@ function renderTransferChoice() {
       <div class="choice-actions">
         <button class="btn primary wide" type="button" id="transfer-yes">Evet</button>
         <button class="btn ghost wide" type="button" id="transfer-no">Hayır</button>
+        ${state.kurulumYedekleri.length ? `<button class="btn wide" type="button" id="transfer-dosya">Dosya seç</button>` : ""}
       </div>
+      <div id="yedek-liste"></div>
       <p class="error" id="form-error"></p>
     </div></div>`;
   setHint([["Evet", "Kayıtları aç"], ["Hayır", "Boş aç"]]);
   $("#transfer-yes").onclick = () => sendTransferChoice(true);
   $("#transfer-no").onclick = () => renderTransferDecline();
+  const dosya = $("#transfer-dosya");
+  if (dosya) dosya.onclick = () => yedekListesiniGoster("#yedek-liste");
+}
+
+function yedekTarihi(kayit) {
+  return [kayit.tarih, kayit.saat].filter(Boolean).join(" ");
+}
+
+function yedekListesiniGoster(hedef) {
+  const kutu = $(hedef);
+  if (!kutu) return;
+  const kayitlar = state.kurulumYedekleri || [];
+  kutu.innerHTML = kayitlar.length
+    ? `<label><span>Bu kurulumun firma adı</span><input id="kurulum-firma" autocomplete="off" spellcheck="false" placeholder="Yedekteki adla aynı yazın"></label><div class="choice-actions">${kayitlar.map((kayit, sira) => `<button class="btn wide" type="button" data-yedek="${sira}">${esc(kayit.tur)} · ${esc(yedekTarihi(kayit))}</button>`).join("")}</div><p class="error" id="yedek-hata"></p>`
+    : `<p class="muted">Seçilecek yedek yok.</p>`;
+  kutu.querySelectorAll("[data-yedek]").forEach((dugme) => {
+    dugme.onclick = () => yedektenAc(kayitlar[Number(dugme.dataset.yedek)]);
+  });
+}
+
+async function yedektenAc(kayit) {
+  const hata = $("#yedek-hata") || $("#form-error");
+  try {
+    await api("/api/kurulum-veri", { method: "POST", body: { secim: "yedek", category: kayit.category, name: kayit.name, firmaAdi: $("#kurulum-firma")?.value || "" } });
+    await boot();
+  } catch (error) {
+    if (hata) hata.textContent = error.message;
+  }
+}
+
+function renderKurulumVeri() {
+  document.body.className = "auth";
+  $("#app").innerHTML = `
+    <div class="auth-wrap"><div class="auth-card">
+      <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
+      ${versionLine()}
+      <p class="sub">Kurulum nasıl açılsın?</p>
+      <p class="muted">Boş veri yeni bir defter açar. Dosya seç, tarihli yedeklerden birini açar. Kayıtlar silinmez.</p>
+      <div class="choice-actions">
+        <button class="btn primary wide" type="button" id="kurulum-bos">Boş veri ile aç</button>
+        <button class="btn wide" type="button" id="kurulum-dosya">Dosya seç</button>
+      </div>
+      <div id="yedek-liste"></div>
+      <p class="error" id="form-error"></p>
+    </div></div>`;
+  setHint([["Boş veri", "Yeni defter"], ["Dosya seç", "Yedek listesi"]]);
+  $("#kurulum-bos").onclick = async () => {
+    try {
+      await api("/api/kurulum-veri", { method: "POST", body: { secim: "bos" } });
+      await boot();
+    } catch (error) {
+      $("#form-error").textContent = error.message;
+    }
+  };
+  $("#kurulum-dosya").onclick = () => yedekListesiniGoster("#yedek-liste");
 }
 
 function renderTransferDecline() {
@@ -236,14 +302,16 @@ function renderSetup() {
     <div class="auth-wrap"><form class="auth-card" id="setup-form">
       <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
       ${versionLine()}
-      <p class="sub">İlk kurulum. Bu bilgiler yalnız bu bilgisayarda saklanır. Yetkili şifre silme ve düzeltme içindir.</p>
-      <label><span>Adınız</span><input name="displayName" required autofocus></label>
+      <p class="sub">İlk kurulum. Giriş bilgileri yalnız bu bilgisayarda kalır. Firma adı, yetkili, e-posta ve cep telefonu lisans başvurusuna gider.</p>
+      <label><span>Firma adı</span><input name="firmaAdi" required autofocus autocomplete="organization"></label>
+      <label><span>Yetkili adı soyadı</span><input name="displayName" required autocomplete="name"></label>
       <label><span>Kullanıcı adı</span><input name="username" required autocomplete="username"></label>
       <label><span>Giriş şifresi</span><input name="password" type="password" required></label>
       <label><span>Yetkili şifresi</span><input name="actionPassword" type="password" required></label>
-      <label><span>Yetkili e-posta (isteğe bağlı)</span><input name="email" type="email" autocomplete="email" placeholder="ornek@gmail.com"></label>
+      <label><span>E-posta</span><input name="email" type="email" required autocomplete="email" placeholder="ornek@gmail.com"></label>
+      <label><span>Cep telefonu</span><input name="telefon" type="tel" required autocomplete="tel" placeholder="05xx xxx xx xx"></label>
       <label><span>E-posta gönderim şifresi (isteğe bağlı)</span><input name="mailPassword" type="password"></label>
-      <p class="muted">E-posta bilgilerini şimdi boş bırakabilirsiniz. Sonra Ayarlar’dan girilir. Yetkili şifre değişiminde doğrulama kodu bu adrese gider.</p>
+      <p class="muted">Şifreler lisans başvurusuna gitmez. Gönderim şifresi boş bırakılabilir. Yetkili şifre değişiminde doğrulama kodu e-posta adresine gider.</p>
       <p class="error" id="form-error"></p>
       <button class="btn primary wide" type="submit">Kurulumu bitir (Enter)</button>
     </form></div>`;
@@ -252,7 +320,10 @@ function renderSetup() {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(event.target));
     try {
-      await api("/api/setup", { method: "POST", body });
+      const sonuc = await api("/api/setup", { method: "POST", body });
+      if (sonuc.basvuru?.gonderildi) sessionStorage.setItem("basvuru", "iletildi");
+      else if (sonuc.basvuru?.bekliyor) sessionStorage.setItem("basvuru", "bekliyor");
+      else sessionStorage.removeItem("basvuru");
       await boot();
     } catch (error) {
       $("#form-error").textContent = error.message;
@@ -269,9 +340,11 @@ function renderLogin() {
     <div class="auth-wrap"><form class="auth-card" id="login-form">
       <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>
       ${linkBar()}
-      <p class="sub">Eczane Veresiye Defteri</p>
+      <p class="sub">Veresiye Defteri</p>
       ${versionLine()}
-      <label><span>Kullanıcı adı</span><input name="username" required autofocus autocomplete="username" value="${esc(localStorage.getItem("username") || "")}"></label>
+      ${lisansSeridi()}
+      ${state.girisYenilendi ? `<p class="sub">Giriş yenilendi. Yeni kullanıcı adı: ${esc(state.girisYenilendi)}</p>` : ""}
+      <label><span>Kullanıcı adı</span><input name="username" required autofocus autocomplete="username" value="${esc(state.girisYenilendi || localStorage.getItem("username") || "")}"></label>
       <label><span>Şifre</span><input name="password" type="password" required></label>
       <div class="lbl">Bilgisayar</div>
       <div class="machines">
@@ -303,7 +376,8 @@ function renderShell() {
   $("#app").innerHTML = `
     <div class="shell">
       <aside>
-        <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><div><div class="logo">Veresiye</div><div class="logo-sub">Eczane Veresiye Defteri</div>${versionLine()}</div></div>
+        <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><div><div class="logo">Veresiye</div><div class="logo-sub">Veresiye Defteri</div>${versionLine()}</div></div>
+        ${lisansSayaci()}
         <hr class="rule">
         ${nav("liste", "📋", "Veresiyeler")}
         ${nav("gunsonu", "📊", "Günsonu")}
@@ -311,14 +385,14 @@ function renderShell() {
         ${nav("hatirlatma", "🔔", "Hatırlatmalar")}
         <hr class="rule">
         ${owner ? nav("onay", "✓", "Onaylar", true) : ""}
-        ${owner ? nav("islem", "📋", "İşlemler") : ""}
+        ${owner ? nav("islem", "📋", "İşlemler", "geriye-badge") : ""}
         ${nav("ayar", "⚙️", "Ayarlar")}
         <div class="who"><strong>${esc(state.me.displayName)}</strong>${esc(state.me.machine)}</div>
         <button class="navbtn tiny" data-act="change-password" type="button">Şifre değiştir</button>
         <button class="navbtn" data-act="logout" type="button">↩ Çıkış</button>
         <p class="legal">© 2026 Veresiye. Tüm hakları saklıdır.</p>
       </aside>
-      <main>${linkBar()}<div id="view"></div></main>
+      <main>${linkBar()}${lisansSeridi()}<div id="view"></div></main>
     </div>
     <div id="alarm-overlay" class="alarm-overlay" hidden></div>
     <div id="modal-root"></div>`;
@@ -328,8 +402,76 @@ function versionLine() {
   return state.appVersion ? `<div class="logo-sub">Sürüm ${esc(state.appVersion)}</div>` : "";
 }
 
+function lisansKapisiGerekli() {
+  const lisans = state.lisans;
+  return Boolean(lisans && lisans.zorunlu && !lisans.kullanilabilir);
+}
+
+function renderAktivasyon() {
+  document.body.className = "auth";
+  $("#app").innerHTML = `
+    <div class="auth-wrap"><form class="auth-card" id="lisans-form">
+      <div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Lisans Aktivasyonu</h1></div>
+      ${versionLine()}
+      <p class="sub">${basvuruMetni()}</p>
+      <label><span>Lisans numarası</span><input name="numara" required autofocus autocomplete="off" spellcheck="false" placeholder="AB2K-7MNP-QRST-UV34"></label>
+      <p class="error" id="form-error"></p>
+      <button class="btn primary wide" type="submit">Aktive Et</button>
+      ${state.kurulumYedekten ? `<button class="btn wide" type="button" id="kurulum-bos-don">Boş veri ile aç</button><p class="muted">Seçilen yedek dosyası durur. Program boş defterle açılır.</p>` : ""}
+      ${state.lisans?.belgeVar ? `<button class="btn wide" type="button" id="lisans-devam">Kayıtları görüntüle</button>` : ""}
+    </form></div>`;
+  $("#lisans-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const numara = String(new FormData(event.target).get("numara") || "");
+    try {
+      await api("/api/lisans/aktive", { method: "POST", body: { numara } });
+      sessionStorage.removeItem("lisans-ertele");
+      await boot();
+    } catch (error) {
+      $("#form-error").textContent = error.message;
+    }
+  };
+  const bosDon = $("#kurulum-bos-don");
+  if (bosDon) bosDon.onclick = async () => {
+    try {
+      await api("/api/kurulum-veri", { method: "POST", body: { secim: "bos" } });
+      sessionStorage.removeItem("basvuru");
+      await boot();
+    } catch (error) {
+      $("#form-error").textContent = error.message;
+    }
+  };
+  const devam = $("#lisans-devam");
+  if (devam) devam.onclick = () => {
+    sessionStorage.setItem("lisans-ertele", "1");
+    boot();
+  };
+}
+
+function basvuruMetni() {
+  const durum = sessionStorage.getItem("basvuru");
+  if (durum === "iletildi") return "Başvurunuz iletildi. Lisans numaranız hazır olunca bu alana yazın. Numara yalnız bu bilgisayara bağlanır.";
+  if (durum === "bekliyor") return "Başvuru şu an iletilemedi. Numaranızı aldığınızda bu alana yazın. Numara yalnız bu bilgisayara bağlanır.";
+  return "Lisans numaranızı yazın. Numara bu bilgisayara bağlanır. Başka bilgisayarda aynı numara açılmaz.";
+}
+
+function lisansSayaci() {
+  const lisans = state.lisans;
+  if (!lisans?.kullanilabilir || !lisans.sayac) return "";
+  const az = lisans.kalanGun != null && lisans.kalanGun <= 7;
+  return `<div class="lisans-sayac${az ? " az" : ""}">${esc(lisans.sayac)}</div>`;
+}
+
+function lisansSeridi() {
+  const lisans = state.lisans;
+  if (!lisans || !lisans.uyari) return "";
+  const sinif = lisans.kullanilabilir ? "bilgi" : "uyari";
+  return `<p class="lisans-serit ${sinif}" role="status">${esc(lisans.uyari)}</p>`;
+}
+
 function nav(view, icon, label, badge = false) {
-  return `<button class="navbtn" type="button" data-act="nav" data-view="${view}"><span>${icon}</span><span>${label}</span>${badge ? '<span class="badge" id="pending-badge" hidden>0</span>' : ""}</button>`;
+  const id = badge === true ? "pending-badge" : badge;
+  return `<button class="navbtn" type="button" data-act="nav" data-view="${view}"><span>${icon}</span><span>${label}</span>${id ? `<span class="badge" id="${id}" hidden>0</span>` : ""}</button>`;
 }
 
 function markNav() {
@@ -398,6 +540,12 @@ async function listeView() {
     badge.hidden = home.pendingCount < 1;
     badge.textContent = String(home.pendingCount);
   }
+  const geriye = $("#geriye-badge");
+  if (geriye) {
+    const sayi = Number(home.geriyeSayisi || 0) + Number(home.pasifSayisi || 0);
+    geriye.hidden = sayi < 1;
+    geriye.textContent = String(sayi);
+  }
   return `
     <div class="page-head"><h2>Veresiyeler</h2></div>
     <div class="search-line">
@@ -406,7 +554,7 @@ async function listeView() {
     </div>
     <p class="muted" id="ledger-empty" hidden>Bu isim kayıtlı değil. Hasta Ekle ile kart açın.</p>
     <table class="ledger">
-      <thead><tr><th>Hasta</th><th>Telefon</th><th>Not</th><th>Kalan</th></tr></thead>
+      <thead><tr><th>Hasta</th><th>Telefon</th><th>Not</th><th>Kalan</th><th><button class="audit-name${state.sadecePasif ? " on" : ""}" type="button" data-act="pasif-filtre">Pasif tarihi</button></th></tr></thead>
       <tbody id="ledger-body"></tbody>
     </table>`;
 }
@@ -415,6 +563,7 @@ function filteredLedger() {
   const query = state.query.trim().toLocaleLowerCase("tr-TR");
   const digits = state.query.replace(/\D/g, "");
   return state.ledger.filter((row) => {
+    if (state.sadecePasif && !row.pasif) return false;
     if (!query) return true;
     const name = row.name.toLocaleLowerCase("tr-TR");
     const note = (row.note || "").toLocaleLowerCase("tr-TR");
@@ -431,14 +580,15 @@ function paintLedger() {
   const empty = $("#ledger-empty");
   if (empty) empty.hidden = rows.length > 0 || !state.query.trim();
   body.innerHTML = rows.map((line) => `
-    <tr class="ledger-row" data-open="${line.id}">
+    <tr class="ledger-row${line.row.pasif ? " pasif" : ""}" data-open="${line.id}">
       <td>${esc(line.label)}</td>
       <td>${esc(line.row.phoneDisplay)}</td>
       <td>${esc(line.row.note || "")}</td>
       <td>${money(line.row.balance)} TL</td>
+      <td>${line.row.pasif ? esc(formatStamp(line.row.pasifAt)) : ""}</td>
     </tr>`).join("");
   if (!rows.length && !state.query.trim()) {
-    body.innerHTML = `<tr><td colspan="4">Henüz hasta yok. Hasta Ekle ile kart açın.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="5">${state.sadecePasif ? "Pasif kart yok." : "Henüz hasta yok. Hasta Ekle ile kart açın."}</td></tr>`;
   }
 }
 
@@ -491,6 +641,7 @@ function ekstreView() {
       <div class="cell"><span class="lbl">Yuvarlanan</span><strong id="yuvarlanan">0,00</strong></div>
     </div>
     <div class="toolbar">
+      <label><span>Veresiye tarihi</span><input id="olay-tarihi" type="date" value="${esc(istanbulToday())}" data-enter="save"></label>
       <label><span>Hatırlatma (gün)</span><input id="remind" value="30" data-enter="save"></label>
       <p class="muted" id="remind-date">Hatırlatma: ${esc(formatYmd(remind))}</p>
       <button class="btn slim primary" type="button" data-act="save-veresiye">Kaydet (Enter)</button>
@@ -503,6 +654,7 @@ function ekstreView() {
         ${channelChoice("eft", "EFT / Havale")}
         ${channelChoice("iade", "İade")}
       </div>
+      <label><span>Tahsilat tarihi</span><input id="olay-tarihi" type="date" value="${esc(istanbulToday())}" data-enter="pay"></label>
       <label><span>${state.payChannel === "iade" ? "İade tutarı" : "Alınan tutar"}</span><input id="tahsilat" data-money data-enter="pay" inputmode="decimal" autocomplete="off"></label>
       ${state.payChannel === "iade" ? "" : `<div class="choices">
         ${choice("", "Kalan dursun")}
@@ -526,6 +678,12 @@ async function homeView() {
   if (badge) {
     badge.hidden = home.pendingCount < 1;
     badge.textContent = String(home.pendingCount);
+  }
+  const geriye = $("#geriye-badge");
+  if (geriye) {
+    const sayi = Number(home.geriyeSayisi || 0) + Number(home.pasifSayisi || 0);
+    geriye.hidden = sayi < 1;
+    geriye.textContent = String(sayi);
   }
   const backup = home.backup.lastSlot ? formatYmd(home.backup.lastSlot) : "henüz yok";
   return `
@@ -656,19 +814,21 @@ function moneyCell(text, tone) {
 
 function sheetTotalRow(balance) {
   const owe = balance > 0;
-  return `<tfoot><tr class="sheet-total"><td colspan="4">${owe ? "Kalan borç" : "Borç yok"}</td><td colspan="6" class="total-amount ${owe ? "money-out" : "money-in"}">${money(balance)} TL</td></tr></tfoot>`;
+  return `<tfoot><tr class="sheet-total"><td colspan="5">${owe ? "Kalan borç" : "Borç yok"}</td><td colspan="6" class="total-amount ${owe ? "money-out" : "money-in"}">${money(balance)} TL</td></tr></tfoot>`;
 }
 
 function movementTable(rows, balance) {
   const list = sheetRows(rows);
   const foot = Number.isFinite(balance) ? sheetTotalRow(balance) : "";
   if (!list.length && !foot) return `<p class="muted">Bu aralıkta hareket yok.</p>`;
-  return `<table class="sheet"><thead><tr><th>Tarih</th><th>Yakın</th><th>İşlem</th><th>İçerik</th><th>Veresiye</th><th>Tahsilat</th><th>Yuvarlanmış</th><th>Yuvarlanan</th><th>İskonto</th><th></th></tr></thead><tbody>
-    ${list.map((row) => `<tr>
+  const pasif = Boolean(state.card?.customer?.pasif);
+  return `<table class="sheet"><thead><tr><th>İşlem tarihi</th><th>Veresiye / tahsilat tarihi</th><th>Yakın</th><th>İşlem</th><th>İçerik</th><th>Veresiye</th><th>Tahsilat</th><th>Yuvarlanmış</th><th>Yuvarlanan</th><th>İskonto</th><th></th></tr></thead><tbody>
+    ${list.map((row) => `<tr class="${pasif ? "pasif" : ""}">
       <td>${esc(formatStamp(row.createdAt))}${row.pending ? ' <span class="tag">onay</span>' : ""}</td>
+      <td>${esc(formatYmd(row.olayTarihi || ""))}</td>
       <td>${esc(row.memberName)}</td>
       <td class="money-${toneOf(row.type)}">${esc(row.typeLabel)}</td>
-      <td>${esc(row.content)}</td>
+      <td>${esc(row.content)}${row.icerikNotu ? `<span class="icerik-notu">${esc(row.icerikNotu)}</span>` : ""}</td>
       ${moneyCell(row.type === "veresiye" ? money(row.amountKurus) : null, "out")}
       ${moneyCell(row.type === "tahsilat" || row.type === "iade" ? money(row.amountKurus) : null, row.type === "iade" ? "out" : "in")}
       ${moneyCell(row.type === "veresiye" ? money(row.roundedKurus) : null, "out")}
@@ -678,7 +838,7 @@ function movementTable(rows, balance) {
         <button class="btn slim" type="button" data-act="edit-movement" data-id="${row.id}">Düzelt</button>
         <button class="btn slim danger" type="button" data-act="delete-movement" data-id="${row.id}">Sil</button>
       </td>
-    </tr>`).join("") || `<tr><td colspan="10" class="muted">Bu aralıkta hareket yok.</td></tr>`}
+    </tr>`).join("") || `<tr><td colspan="11" class="muted">Bu aralıkta hareket yok.</td></tr>`}
   </tbody>${foot}</table>`;
 }
 
@@ -791,6 +951,14 @@ function reportCard(id, label, color, rows) {
   return `<button class="dcard${on}" type="button" data-act="report-kind" data-kind="${id}" style="border-left-color:${color}"><div class="k">${esc(label)}</div><div class="v" style="color:${color}">${esc(money(sumRows(list)))} TL</div><div class="k">${list.length} işlem</div></button>`;
 }
 
+function pasifRaporu(rows) {
+  const toplam = rows.reduce((sum, row) => sum + Number(row.balance || 0), 0);
+  const body = rows.length
+    ? rows.map((row) => `<tr class="pasif"><td>${esc(row.name)}</td><td>${esc(row.sebep || "")}${row.not ? ` · ${esc(row.not)}` : ""}</td><td>${esc(formatStamp(row.at))}</td><td class="amount">${money(row.balance)} TL</td></tr>`).join("")
+    : `<tr><td colspan="4">Pasif kart yok.</td></tr>`;
+  return `<section><h3>Pasife Alınanlar</h3><table><thead><tr><th>Hasta</th><th>Gerekçe</th><th>Pasif tarihi</th><th>Ekstre toplamı</th></tr></thead><tbody>${body}</tbody></table><p>Kart adedi: ${rows.length} · Ekstre toplamı: ${money(toplam)} TL</p></section>`;
+}
+
 function categoryBlock(kind, label, rows) {
   const list = rowsOf(rows, kind);
   const veresiye = kind === "veresiye";
@@ -825,10 +993,58 @@ function ledgerTable(rows) {
   const body = rows.length
     ? rows.map((row) => {
       const veresiye = row.type === "veresiye";
-      return `<tr><td>${esc(formatStamp(row.createdAt))}</td><td>${esc(row.customerName)}</td><td>${esc(row.typeLabel || row.type)}</td><td>${esc(row.content || "")}</td><td class="amount">${money(row.amountKurus)}</td><td class="amount">${veresiye ? money(row.enteredKurus) : ""}</td><td class="amount">${veresiye ? money(row.entryRoundingKurus) : ""}</td><td>${esc(row.userName || "")}</td></tr>`;
+      return `<tr><td>${esc(formatStamp(row.createdAt))}</td><td>${esc(formatYmd(row.olayTarihi || ""))}</td><td>${esc(row.customerName)}</td><td>${esc(row.typeLabel || row.type)}</td><td>${esc(row.content || "")}${row.icerikNotu ? `<span class="icerik-notu">${esc(row.icerikNotu)}</span>` : ""}</td><td class="amount">${money(row.amountKurus)}</td><td class="amount">${veresiye ? money(row.enteredKurus) : ""}</td><td class="amount">${veresiye ? money(row.entryRoundingKurus) : ""}</td><td>${esc(row.userName || "")}</td></tr>`;
     }).join("")
-    : `<tr><td colspan="8">Bu aralıkta kayıt yok.</td></tr>`;
-  return `<table><thead><tr><th>Tarih</th><th>Hasta</th><th>İşlem türü</th><th>Açıklama</th><th>Tutar</th><th>Girilen</th><th>Giriş yuvarlaması</th><th>İşlemi yapan</th></tr></thead><tbody>${body}</tbody></table>`;
+    : `<tr><td colspan="9">Bu aralıkta kayıt yok.</td></tr>`;
+  return `<table><thead><tr><th>İşlem tarihi</th><th>Veresiye / tahsilat tarihi</th><th>Hasta</th><th>İşlem türü</th><th>Açıklama</th><th>Tutar</th><th>Girilen</th><th>Giriş yuvarlaması</th><th>İşlemi yapan</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function geriyeBolumu(rows) {
+  if (!state.me?.ownerDesk) return "";
+  if (!rows.length) return `<h3>Geriye dönük işlemler</h3><p class="muted">Görülmemiş geriye dönük kayıt yok.</p>`;
+  return `<h3>Geriye dönük işlemler</h3><table><thead><tr><th>Hasta</th><th>İşlem</th><th>İçerik</th><th>Veresiye / tahsilat tarihi</th><th>İşlem tarihi</th><th>Yazan</th><th>Görüldü</th></tr></thead><tbody>
+    ${rows.map((row) => `<tr><td>${esc(row.customerName)}</td><td>${esc(row.typeLabel)}</td><td>${esc(row.content || "")}</td><td>${esc(formatYmd(row.olayTarihi))}</td><td>${esc(formatStamp(row.createdAt))}</td><td>${esc(row.createdBy || "")}</td><td><label class="checkline"><input type="checkbox" data-act="geriye-goruldu" data-id="${row.id}"> Görüldü</label></td></tr>`).join("")}
+  </tbody></table>`;
+}
+
+function pasifBolumu(rows) {
+  if (!state.me?.ownerDesk) return "";
+  if (!rows.length) return `<h3>Pasife alınanlar</h3><p class="muted">Görülmemiş pasif kart yok.</p>`;
+  return `<h3>Pasife alınanlar</h3><table><thead><tr><th>Hasta</th><th>Gerekçe</th><th>Pasif tarihi</th><th>Yazan</th><th>Görüldü</th></tr></thead><tbody>
+    ${rows.map((row) => `<tr class="pasif"><td>${esc(row.name)}</td><td>${esc(row.sebep || "")}${row.not ? ` · ${esc(row.not)}` : ""}</td><td>${esc(formatStamp(row.at))}</td><td>${esc(row.byName || "")}</td><td><label class="checkline"><input type="checkbox" data-act="pasif-goruldu" data-id="${row.id}"> Görüldü</label></td></tr>`).join("")}
+  </tbody></table>`;
+}
+
+function hatirlatmaHedefYazi(row) {
+  return (row.hedefler || []).map((hedef) => `${hedef.machine} · ${hedef.kisi}`).join(", ") || "—";
+}
+
+function hatirlatmaTablosu(rows) {
+  state.hatirlatmaKayitlari = rows;
+  if (!rows.length) return `<p class="muted">Hatırlatma yok.</p>`;
+  return `<table><thead><tr><th>Metin</th><th>Yazan</th><th>Gönderilen</th><th>Zaman</th></tr></thead><tbody>
+    ${rows.map((row) => `<tr class="hatirlatma-satir" data-act="hatirlatma-oku" data-id="${row.id}"><td class="hatirlatma-kisa">${esc(row.note || "")}</td><td>${esc(row.author || "")}</td><td>${esc(hatirlatmaHedefYazi(row))}</td><td>${esc(formatStamp(row.remindAt))}</td></tr>`).join("")}
+  </tbody></table>`;
+}
+
+function hatirlatmaBolumu(rows) {
+  if (!state.me?.ownerDesk) return "";
+  return `<h3>Hatırlatma geçmişi</h3><p class="muted">Satıra tıklayınca metnin tamamı açılır.</p>${hatirlatmaTablosu(rows)}`;
+}
+
+function openHatirlatmaDetay(id) {
+  const row = (state.hatirlatmaKayitlari || []).find((item) => Number(item.id) === Number(id));
+  if (!row) return;
+  const ad = { sessiz: "Sessize alındı", ertele: "Ertelendi", kapat: "Şifreyle kapatıldı" };
+  state.modal = "hatirlatma-detay";
+  openModal(`
+    <h3>Hatırlatma</h3>
+    <p><strong>Yazan:</strong> ${esc(row.author || "")}</p>
+    <p><strong>Gönderilen:</strong> ${esc(hatirlatmaHedefYazi(row))}</p>
+    <p><strong>Hatırlatma zamanı:</strong> ${esc(formatStamp(row.remindAt))}</p>
+    <p class="hatirlatma-tam">${esc(row.note || "")}</p>
+    ${(row.olaylar || []).length ? `<h3>Ne oldu</h3><ul>${row.olaylar.map((olay) => `<li>${esc(olay.machine)} · ${esc(olay.userName || "")} · ${esc(ad[olay.action] || olay.action)} · ${esc(formatStamp(olay.at))}</li>`).join("")}</ul>` : ""}
+  `, [["Esc", "Kapat"]]);
 }
 
 function ledgerBody(data, auditRows) {
@@ -852,6 +1068,9 @@ function ledgerBody(data, auditRows) {
       <button class="btn slim" type="button" data-act="print-ledger-page">Yazdır</button>
     </div>
     <div class="screen-only">
+      ${geriyeBolumu(data.geriye || [])}
+      ${pasifBolumu(data.pasifler || [])}
+      ${hatirlatmaBolumu(data.hatirlatmalar || [])}
       <h3>Denetim</h3>
       ${auditTable(auditRows, true)}
     </div>`;
@@ -869,6 +1088,7 @@ function gunsonuBody(data) {
       <h2>Gün Sonu</h2>
       <p>${esc(reportRangeLabel())}</p>
       ${kinds.map(([id, label]) => categoryBlock(id, label, rows)).join("")}
+      ${state.reportKind ? "" : pasifRaporu(data.pasifler || [])}
       ${state.reportKind ? "" : summary}
     </div>
     ${state.reportKind ? `<div class="screen-only">${summary}</div>` : ""}
@@ -943,8 +1163,9 @@ function backupSize(bytes) {
 }
 
 function backupTable(title, rows, empty, selectable) {
+  const sil = Boolean(state.me?.ownerDesk);
   const body = rows.length
-    ? `<table><thead><tr><th>Tarih</th><th>Saat</th><th>Boyut</th>${selectable ? "<th></th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr><td>${esc(row.date ? formatYmd(row.date) : "")}</td><td>${esc(row.time || "—")}</td><td>${esc(backupSize(row.bytes))}</td>${selectable ? `<td><button class="btn slim" type="button" data-act="restore-ask" data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" data-date="${esc(row.date || "")}" data-time="${esc(row.time || "")}">Geri yükle</button></td>` : ""}</tr>`).join("")}</tbody></table>`
+    ? `<table><thead><tr>${sil ? "<th></th>" : ""}<th>Tarih</th><th>Saat</th><th>Boyut</th>${selectable ? "<th></th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${sil ? `<td><input type="checkbox" data-yedek-sec data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" aria-label="Silinecek yedek"></td>` : ""}<td>${esc(row.date ? formatYmd(row.date) : "")}</td><td>${esc(row.time || "—")}</td><td>${esc(backupSize(row.bytes))}</td>${selectable ? `<td><button class="btn slim" type="button" data-act="restore-ask" data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" data-date="${esc(row.date || "")}" data-time="${esc(row.time || "")}">Geri yükle</button></td>` : ""}</tr>`).join("")}</tbody></table>`
     : `<p class="muted">${empty}</p>`;
   return `<h3>${title}</h3>${body}`;
 }
@@ -985,6 +1206,7 @@ function backupGroups(catalog, oldFiles, selectable) {
     backupTable("Güncelleme yedekleri", updateRows, "Güncelleme yedeği yok.", selectable),
     backupTable("Eski yedekler", data.legacy || [], "Eski yedek yok.", selectable),
     backupTable("Geri yükleme güvenlik kopyaları", data.restore || [], "Geri yükleme güvenlik kopyası yok.", selectable),
+    state.me?.ownerDesk ? `<button class="btn danger" type="button" data-act="backup-sil">Seçilen yedekleri sil</button>` : "",
   ].join("");
 }
 
@@ -993,7 +1215,7 @@ async function ayarView() {
   const owner = state.me.role === "owner";
   const ownerDesk = Boolean(state.me.ownerDesk);
   const keep = data.backupKeep || { days: 30, dailyCount: 30, manualCount: 10 };
-  if (!owner) {
+  if (!ownerDesk) {
     return `
     <h2>Ayarlar</h2>
     <div class="panel">
@@ -1001,8 +1223,9 @@ async function ayarView() {
       <p class="muted">${esc(state.me.displayName)} · ${esc(state.me.machine)}. Kendi giriş şifrenizi buradan değiştirebilirsiniz.</p>
       <button class="btn primary" type="button" data-act="change-password">Şifre değiştir</button>
     </div>
-    <div class="panel"><h3>Kısayollar</h3>
-      <p><kbd>Çift tık</kbd> ekstre açar · <kbd>Hasta Ekle</kbd> yeni hasta açar · ekstrede ismin altındaki <kbd>+</kbd> yakın ekler · <kbd>F8</kbd> içerik · <kbd>F12</kbd> yakın · <kbd>Enter</kbd> kaydeder</p>
+    <div class="panel"><h3>Hatırlatmalarım</h3>
+      <p class="muted">Yazdığınız ve bu bilgisayara gelen hatırlatmalar. Satıra tıklayınca metnin tamamı açılır.</p>
+      ${hatirlatmaTablosu(data.hatirlatmalar || [])}
     </div>`;
   }
   return `
@@ -1019,6 +1242,10 @@ async function ayarView() {
       ${ownerDesk && data.restoreReady ? `<h3>Yedekten geri yükle</h3>
       <p class="muted">Program kaldırılırken alınan yedekler de burada görünür. Geri yükleme tüm kayıtları o yedeğin haline getirir.</p>` : ""}
       ${ownerDesk ? backupGroups(data.backupCatalog, data.backups, Boolean(data.restoreReady)) : ""}
+    </div>
+    <div class="panel"><h3>Hatırlatmalarım</h3>
+      <p class="muted">Yazdığınız ve bu bilgisayara gelen hatırlatmalar. Satıra tıklayınca metnin tamamı açılır. Tüm yazışmalar İşlemler’dedir.</p>
+      ${hatirlatmaTablosu(data.hatirlatmalar || [])}
     </div>
     <div class="panel">
       <h3>Giriş şifresi</h3>
@@ -1119,6 +1346,8 @@ async function taskView() {
       </div>
       <label><span>Not</span><textarea id="task-note" rows="3" placeholder="Yapılacak iş">${esc(edit?.note || "")}</textarea></label>
       <label class="checkline"><input id="task-alarm" type="checkbox" ${edit ? (edit.alarm ? "checked" : "") : "checked"}> Alarm kur</label>
+      <p class="lbl">Hatırlatmanın Gösterileceği Bilgisayarlar</p>
+      <div class="choices" id="task-machines">${(state.machines.length ? state.machines : ["Ana makina"]).map((name) => `<label class="checkline"><input type="checkbox" data-makine value="${esc(name)}" ${(edit?.makineler || state.machines).includes(name) ? "checked" : ""}> ${esc(name)}</label>`).join("")}</div>
       <p class="lbl">Alarm sesi</p>
       <div class="choices">
         ${ALARM_SOUNDS.map((sound) => `<button type="button" class="choice ${sound.id === selectedSound().id ? "active" : ""}" data-act="pick-alarm" data-sound="${sound.id}">${esc(sound.label)}</button>`).join("")}
@@ -1156,6 +1385,7 @@ async function saveTask() {
     hour: $("#task-hour").value,
     minute: $("#task-minute").value,
     alarm: $("#task-alarm").checked,
+    makineler: [...document.querySelectorAll("[data-makine]:checked")].map((item) => item.value),
   };
   try {
     if (state.taskEdit) {
@@ -1181,6 +1411,9 @@ const ALARM_SOUNDS = [
   { id: "kapi", label: "Kapı zili", gap: 1600, file: "/sounds/kapi.wav" },
 ];
 
+let alarmMuted = false;
+let alarmSessizYazildi = false;
+let alarmIds = [];
 let alarmTimer = 0;
 let previewTimer = 0;
 let alarmCtx = null;
@@ -1316,24 +1549,42 @@ async function playAlarmCycle(id) {
   return true;
 }
 
+function veresiyePencere(komut) {
+  try {
+    const kapi = window.chrome && window.chrome.webview;
+    if (kapi) kapi.postMessage(komut);
+  } catch { /* masaustu disi */ }
+}
+
+let alarmOne = false;
+
 function paintAlarmOverlay() {
   const overlay = $("#alarm-overlay");
   if (!overlay) return;
   if (!alarmNotes.length) {
     overlay.hidden = true;
     overlay.innerHTML = "";
+    if (alarmOne) {
+      alarmOne = false;
+      veresiyePencere("alarm-kapat");
+    }
     return;
   }
   overlay.hidden = false;
+  if (!alarmOne) {
+    alarmOne = true;
+    veresiyePencere("alarm-ac");
+  }
   overlay.innerHTML = `
     <div class="alarm-window" role="dialog" aria-modal="true">
       <button class="alarm-flash" type="button" data-act="unlock-alarm">
         <p class="alarm-kicker">Hatırlatma</p>
         <h2>${alarmNotes.map((note) => esc(note)).join("<br>")}</h2>
-        ${alarmBlocked ? `<p class="alarm-sound-hint">Sesi açmak için buraya tıklayın</p>` : `<p class="alarm-sound-hint">Alarm çalıyor</p>`}
+        ${alarmMuted ? `<p class="alarm-sound-hint">Ses kapalı</p>` : alarmBlocked ? `<p class="alarm-sound-hint">Sesi açmak için buraya tıklayın</p>` : `<p class="alarm-sound-hint">Alarm çalıyor</p>`}
       </button>
       <div class="alarm-actions">
         <button class="btn alarm-snooze" type="button" data-act="snooze-alarm">Ertele (5 dk)</button>
+        <button class="btn" type="button" data-act="mute-alarm">Sessize al</button>
         <button class="btn danger alarm-close" type="button" data-act="silence-alarm">Kapat</button>
       </div>
     </div>`;
@@ -1376,7 +1627,7 @@ async function previewAlarm() {
   tick();
 }
 
-async function dismissAlarmPopup(mode) {
+async function dismissAlarmPopup(mode, password = "") {
   await unlockAlarmAudio();
   stopAlarmSound();
   alarmBlocked = false;
@@ -1384,12 +1635,25 @@ async function dismissAlarmPopup(mode) {
     await api("/api/task-reminders/snooze", { method: "POST", body: {} });
     toast("Hatırlatma 5 dakika ertelendi.");
   } else {
-    await api("/api/task-reminders/silence", { method: "POST", body: {} });
+    await api("/api/task-reminders/kapat", { method: "POST", body: { password } });
     toast("Hatırlatma kapatıldı.");
   }
+  alarmMuted = false;
+  alarmSessizYazildi = false;
+  alarmIds = [];
   alarmNotes = [];
   paintAlarmOverlay();
   watchTasks();
+}
+
+async function muteAlarmPopup() {
+  stopAlarmSound();
+  alarmMuted = true;
+  if (!alarmSessizYazildi) {
+    alarmSessizYazildi = true;
+    try { await api("/api/task-reminders/sessiz", { method: "POST", body: {} }); } catch { /* ses yine de kesilir */ }
+  }
+  paintAlarmOverlay();
 }
 
 async function watchTasks() {
@@ -1397,18 +1661,30 @@ async function watchTasks() {
   try {
     const data = await api("/api/task-reminders/pending");
     if (!data.ringing.length) {
-      if (alarmNotes.length || alarmOn) {
+      if (alarmNotes.length || alarmOn || alarmMuted) {
         alarmNotes = [];
+        alarmIds = [];
+        alarmMuted = false;
+        alarmSessizYazildi = false;
         stopAlarmSound();
         paintAlarmOverlay();
       }
       return;
     }
-    const notes = data.ringing.map((row) => row.note);
-    const changed = notes.join("\n") !== alarmNotes.join("\n");
-    alarmNotes = notes;
+    const ids = data.ringing.map((row) => row.id);
+    const yeni = ids.some((id) => !alarmIds.includes(id));
+    if (yeni) {
+      alarmMuted = false;
+      alarmSessizYazildi = false;
+    }
+    alarmIds = ids;
+    alarmNotes = data.ringing.map((row) => row.note);
     paintAlarmOverlay();
-    if (!alarmOn || changed) {
+    if (alarmMuted) {
+      stopAlarmSound();
+      return;
+    }
+    if (!alarmOn || yeni) {
       stopAlarmSound();
       startAlarmSound();
     }
@@ -1611,11 +1887,21 @@ function openMemberPicker() {
   `, [["Enter", "Seç"], ["Esc", "Vazgeç"]]);
 }
 
-function openTemplatePicker() {
+async function openTemplatePicker() {
+  let kayitli = [];
+  try {
+    const data = await api("/api/templates");
+    kayitli = (data.templates || []).map((item) => item.label).filter(Boolean);
+  } catch { kayitli = []; }
+  const sabit = VERESIYE_TITLES.filter((item) => item !== "Diğer");
+  const ekstra = kayitli.filter((label) => !sabit.some((item) => fold(item) === fold(label)));
+  const satirlar = [...sabit, ...ekstra, "Diğer"];
   state.modal = "templates";
   openModal(`
     <h3>Veresiye içeriği</h3>
-    ${VERESIYE_TITLES.map((item) => `<button class="picker-item" type="button" data-act="pick-template" data-label="${esc(item)}">${esc(item)}</button>`).join("")}
+    <div class="icerik-liste">
+      ${satirlar.map((item) => `<div class="icerik-satir"><button class="picker-item" type="button" data-act="pick-template" data-label="${esc(item)}">${esc(item)}</button>${item === "Diğer" ? "" : `<input class="icerik-not" data-not="${esc(item)}" placeholder="Not">`}</div>`).join("")}
+    </div>
     <label id="custom-title-wrap" hidden><span>Açıklama</span><input id="custom-title" placeholder="Açıklama yazın"></label>
     <p class="error" id="form-error"></p>
     <button class="btn primary" type="button" id="use-custom-title" data-act="use-custom-title" hidden>Kullan</button>
@@ -1665,10 +1951,12 @@ async function loadStatement() {
   $("#statement-name").textContent = data.customer.name;
   $("#statement-phone").textContent = data.customer.phoneDisplay;
   $("#statement-range").textContent = `${formatYmd(data.from)} – ${formatYmd(data.to)}`;
-  const rows = data.movements.map((row) => `<tr>
+  const pasif = Boolean(data.customer?.pasif || state.card?.customer?.pasif);
+  const rows = data.movements.map((row) => `<tr class="${pasif ? "pasif" : ""}">
     <td>${esc(formatStamp(row.createdAt))}</td>
+    <td>${esc(formatYmd(row.olayTarihi || ""))}</td>
     <td class="money-${toneOf(row.type)}">${esc(row.typeLabel)}</td>
-    <td>${esc(row.content || "")}</td>
+    <td>${esc(row.content || "")}${row.icerikNotu ? `<span class="icerik-notu">${esc(row.icerikNotu)}</span>` : ""}</td>
     <td class="amount money-${toneOf(row.type)}">${money(row.amountKurus)}</td>
   </tr>`).join("");
   const totals = data.totals;
@@ -1676,8 +1964,8 @@ async function loadStatement() {
   preview.innerHTML = `
     <p>Açılış bakiyesi: <strong>${money(data.opening)} TL</strong></p>
     <div class="statement-preview">
-      <table class="sheet"><thead><tr><th>Tarih</th><th>Tür</th><th>Açıklama</th><th class="amount">Tutar</th></tr></thead><tbody>
-        ${rows || `<tr><td colspan="4" class="muted">Bu aralıkta hareket yok.</td></tr>`}
+      <table class="sheet"><thead><tr><th>İşlem tarihi</th><th>Veresiye / tahsilat tarihi</th><th>Tür</th><th>Açıklama</th><th class="amount">Tutar</th></tr></thead><tbody>
+        ${rows || `<tr><td colspan="5" class="muted">Bu aralıkta hareket yok.</td></tr>`}
       </tbody></table>
     </div>
     <p>Kapanış bakiyesi: <strong>${money(data.closing)} TL</strong></p>
@@ -1720,6 +2008,7 @@ function openEditPatient() {
   const customer = state.card.customer;
   const identity = patientIdentity(customer);
   state.modal = "edit-patient";
+  state.pasifSebep = "";
   openModal(`
     <h3>Hasta Düzelt</h3>
     <p class="muted">Telefon, adres ve hasta hatırlama notunu güncelleyebilirsiniz. Eski aktarılan kayıtlarda telefon zorunlu değildir. Adres ve not boş bırakılabilir.</p>
@@ -1728,10 +2017,57 @@ function openEditPatient() {
     <label><span>Telefon numarası</span><input id="edit-phone" data-phone placeholder="(5xx)xxx xx xx" value="${esc(customer.phoneDisplay || "")}" autofocus></label>
     <label><span>Adres</span><input id="edit-address" value="${esc(customer.address || "")}" placeholder="Mahalle, sokak, no"></label>
     <label><span>Hasta Hatırlama Notu</span><input id="edit-note" value="${esc(customer.note || "")}" placeholder="örnek: mahalle bakkalı"></label>
+    ${customer.pasif ? (state.me?.ownerDesk ? `<button class="btn" type="button" data-act="aktif-et">Kartı yeniden aç</button>` : `<p class="muted">Bu kart pasif. Yeniden açmak ana makinaya aittir.</p>`) : `<div class="choices" id="pasif-secim"><button class="btn" type="button" data-act="pasif-sebep" data-sebep="Vefat">Pasif et · Vefat</button><button class="btn" type="button" data-act="pasif-sebep" data-sebep="Adres değişikliği">Pasif et · Adres değişikliği</button><button class="btn" type="button" data-act="pasif-sebep" data-sebep="Diğer">Pasif et · Diğer</button></div><label id="pasif-not-wrap" hidden><span>Diğer notu</span><input id="pasif-not"></label>`}
     <p class="error" id="form-error"></p>
+    <button class="btn danger" type="button" data-act="sil-hasta">Kartı sil</button>
     <button class="btn primary" type="button" data-act="save-edit-patient">Kaydet (Enter)</button>
   `, [["Enter", "Kaydet"], ["Esc", "Vazgeç"]]);
   $("#edit-phone")?.focus();
+}
+
+function uyariRozeti(home) {
+  const rozet = $("#geriye-badge");
+  if (!rozet || !home) return;
+  const sayi = Number(home.geriyeSayisi || 0) + Number(home.pasifSayisi || 0);
+  rozet.hidden = sayi < 1;
+  rozet.textContent = String(sayi);
+}
+
+async function silHasta() {
+  if (!state.card?.customer) return;
+  const customer = state.card.customer;
+  const hareket = (state.card.movements || []).some((row) => !row.deletedAt);
+  const soru = hareket
+    ? `${customer.name} kartının ekstresinde hareket var. Kart ve hareketler kalıcı olarak silinsin mi?`
+    : `${customer.name} kartı silinsin mi?`;
+  if (!window.confirm(soru)) return;
+  try {
+    await api("/api/customers/sil", { method: "POST", body: { id: customer.id } });
+    state.card = null;
+    closeModal();
+    toast("Hasta kartı silindi.");
+    await showView("liste");
+  } catch (error) {
+    const box = $("#form-error");
+    if (box) box.textContent = error.message;
+    else toast(error.message, true);
+  }
+}
+
+async function secilenYedekleriSil() {
+  const secilen = [...document.querySelectorAll("[data-yedek-sec]:checked")].map((kutu) => ({
+    category: kutu.dataset.category,
+    name: kutu.dataset.name,
+  }));
+  if (!secilen.length) return toast("Silinecek yedek seçin.", true);
+  if (!window.confirm(`${secilen.length} yedek kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`)) return;
+  try {
+    await api("/api/backups/sil", { method: "POST", body: { dosyalar: secilen } });
+    toast("Seçilen yedekler silindi.");
+    await showView("ayar");
+  } catch (error) {
+    toast(error.message, true);
+  }
 }
 
 async function saveEditPatient() {
@@ -1746,10 +2082,15 @@ async function saveEditPatient() {
       if (!validPhone(phone)) throw new Error("Telefon 10 hane olmalı.");
       body.phone = phone;
     }
+    const pasiflendi = Boolean(state.pasifSebep && !state.card.customer.pasif);
+    if (pasiflendi) {
+      await api("/api/customers/pasif", { method: "POST", body: { id: state.card.customer.id, sebep: state.pasifSebep, not: $("#pasif-not")?.value || "" } });
+    }
     await api(`/api/customers/${state.card.customer.id}`, { method: "PATCH", body });
     state.card = await api(`/api/customers/${state.card.customer.id}`);
     closeModal();
-    toast("Hasta bilgisi güncellendi.");
+    toast(pasiflendi ? "Kart pasif yapıldı." : "Hasta bilgisi güncellendi.");
+    if (pasiflendi) uyariRozeti(await api("/api/home"));
     await showView(state.view);
   } catch (error) {
     const box = $("#form-error");
@@ -1881,11 +2222,14 @@ async function saveVeresiye() {
         amount: amountText,
         rounded: roundedText,
         remindDays: Number($("#remind").value),
+        olayTarihi: $("#olay-tarihi")?.value || "",
+        icerikNotu: state.entry.icerikNotu || "",
         requestId: state.entry.requestId,
       },
     });
     toast("Veresiye kaydedildi.");
     state.entry.content = "";
+    state.entry.icerikNotu = "";
     state.entry.autoRound = true;
     state.sheet = "";
     state.page = 9999;
@@ -2055,15 +2399,23 @@ document.addEventListener("click", async (event) => {
       toast("Hatırlatma silindi.");
       await showView("hatirlatma");
       watchTasks();
-    }     else if (act === "silence-alarm") {
-      await dismissAlarmPopup("close");
+    } else if (act === "mute-alarm") {
+      await muteAlarmPopup();
+    } else if (act === "hatirlatma-oku") {
+      openHatirlatmaDetay(target.dataset.id);
+    } else if (act === "silence-alarm") {
+      const password = window.prompt("Hatırlatmayı kapatmak için giriş şifrenizi yazın.");
+      if (!password) return;
+      await dismissAlarmPopup("close", password);
     } else if (act === "snooze-alarm") {
       await dismissAlarmPopup("snooze");
     } else if (act === "unlock-alarm") {
       await unlockAlarmAudio();
       alarmBlocked = false;
-      stopAlarmSound();
-      startAlarmSound();
+      if (!alarmMuted) {
+        stopAlarmSound();
+        startAlarmSound();
+      }
       paintAlarmOverlay();
     }
     else if (act === "save-password") await savePassword();
@@ -2117,6 +2469,33 @@ document.addEventListener("click", async (event) => {
     else if (act === "new-patient") openNewPatient();
     else if (act === "save-patient") await savePatient();
     else if (act === "edit-patient") openEditPatient();
+    else if (act === "pasif-sebep") {
+      state.pasifSebep = target.dataset.sebep;
+      document.querySelectorAll("[data-act='pasif-sebep']").forEach((button) => {
+        button.classList.toggle("active", button.dataset.sebep === state.pasifSebep);
+      });
+      const kutu = $("#pasif-not-wrap");
+      if (kutu) kutu.hidden = state.pasifSebep !== "Diğer";
+    } else if (act === "pasif-filtre") {
+      state.sadecePasif = !state.sadecePasif;
+      target.classList.toggle("on", state.sadecePasif);
+      paintLedger();
+    } else if (act === "sil-hasta") {
+      await silHasta();
+    } else if (act === "backup-sil") {
+      await secilenYedekleriSil();
+    } else if (act === "aktif-et") {
+      await api("/api/customers/aktif", { method: "POST", body: { id: state.card.customer.id } });
+      state.card = await api(`/api/customers/${state.card.customer.id}`);
+      closeModal();
+      toast("Kart yeniden açıldı.");
+      await showView(state.view);
+    } else if (act === "geriye-goruldu" || act === "pasif-goruldu") {
+      const yol = act === "pasif-goruldu" ? "/api/pasif/goruldu" : "/api/geriye/goruldu";
+      const sonuc = await api(yol, { method: "POST", body: { id: Number(target.dataset.id) } });
+      uyariRozeti(sonuc);
+      await showView("islem");
+    }
     else if (act === "save-edit-patient") await saveEditPatient();
     else if (act === "save-note") await saveNote();
     else if (act === "add-member-form") openMemberForm();
@@ -2135,13 +2514,19 @@ document.addEventListener("click", async (event) => {
         return;
       }
       state.entry.content = target.dataset.label;
+      state.entry.icerikNotu = target.closest(".icerik-satir")?.querySelector("[data-not]")?.value || "";
       closeModal();
       $("#view").innerHTML = ekstreView();
       $("#tutar")?.focus();
     } else if (act === "use-custom-title") {
       const title = veresiyeTitle($("#custom-title")?.value);
       if (!title || title === "Diğer") throw new Error("Açıklama yazın.");
+      const kalici = window.confirm("Yeni veresiye içeriğini kalıcı olarak kaydetmek istiyor musunuz?");
+      if (kalici) {
+        await api("/api/templates", { method: "POST", body: { label: title } });
+      }
       state.entry.content = title;
+      state.entry.icerikNotu = "";
       closeModal();
       $("#view").innerHTML = ekstreView();
       $("#tutar")?.focus();
@@ -2410,6 +2795,7 @@ async function saveTahsilat() {
         writeoff: state.payChannel !== "iade" && state.payMode ? $("#writeoff").value : "0",
         writeoffType: state.payChannel === "iade" ? "" : state.payMode,
         channel: state.payChannel,
+        olayTarihi: $("#olay-tarihi")?.value || "",
         requestId: state.entry.payRequestId,
       },
     });

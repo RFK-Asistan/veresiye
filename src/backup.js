@@ -6,14 +6,14 @@ import { backupSlotDay, daysBetween, isBackupTime, istanbulParts, istanbulToday 
 import { removeDatabaseSidecars, uninstallBackupDir } from "./paths.js";
 import { SCHEMA_VERSION } from "./version.js";
 
-const DAILY_NAME = /^veresiye-gunluk-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?\.db$/;
-const MANUAL_NAME = /^veresiye-elle-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?\.db$/;
+const DAILY_NAME = /^veresiye-gunluk-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:--(.+))?\.db$/;
+const MANUAL_NAME = /^veresiye-elle-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:--(.+))?\.db$/;
 const LEGACY_DAILY = /^veresiye-(\d{4}-\d{2}-\d{2})\.db$/;
 const LEGACY_MANUAL = /^veresiye-(\d{4}-\d{2}-\d{2})-(\d{4})-elle\.db$/;
 const SAFETY_NAME = /^veresiye-(?:guncelleme|sema|geri-yukleme)-.+\.db$/;
 const UPDATE_NAME = /^veresiye-(?:guncelleme|sema)-.+\.db$/;
 const RESTORE_NAME = /^veresiye-geri-yukleme-.+\.db$/;
-const UNINSTALL_NAME = /^veresiye-kaldirma-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?\.db$/;
+const UNINSTALL_NAME = /^veresiye-kaldirma-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:--(.+))?\.db$/;
 const RESTORE_CATEGORIES = new Set(["daily", "manual", "update", "legacy", "restore", "uninstall"]);
 
 export function backupFolders(dir) {
@@ -68,14 +68,42 @@ function clockText(value) {
   return `${value.hour}:${value.minute}:${value.second}`;
 }
 
-export function uniqueBackupFile(folder, prefix, date = new Date()) {
+export function firmaDosyaParcasi(firma) {
+  return String(firma || "").replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+export function yedekIcindekiFirma(file) {
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'firma_adi'").get();
+    return row ? String(row.value || "") : "";
+  } catch {
+    return "";
+  } finally {
+    try { db?.close(); } catch { /* kapalı */ }
+  }
+}
+
+function firmaAyar(db) {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'firma_adi'").get();
+    return row ? String(row.value || "") : "";
+  } catch {
+    return "";
+  }
+}
+
+export function uniqueBackupFile(folder, prefix, date = new Date(), firma = "") {
   fs.mkdirSync(folder, { recursive: true });
   const time = clock(date);
   const stamp = `${time.date}-${time.hour}${time.minute}${time.second}`;
+  const parca = firmaDosyaParcasi(firma);
+  const ek = parca ? `--${parca}` : "";
   let extra = 0;
   while (extra < 100) {
     const suffix = extra === 0 ? "" : `-${String(extra).padStart(2, "0")}`;
-    const name = `${prefix}-${stamp}${suffix}.db`;
+    const name = `${prefix}-${stamp}${suffix}${ek}.db`;
     const file = path.join(folder, name);
     if (!fs.existsSync(file) && !fs.existsSync(`${file}.yaziliyor`)) {
       return { name, file, date: time.date, time: clockText(time) };
@@ -186,7 +214,7 @@ export function scheduledBackupPlan(dir, settings, now = new Date()) {
   if (!missedDue && !last && !isBackupTime(now)) return { run: false, slot, file: "", waiting: true };
   const due = missedDue ? missed : slot;
   if (!missedDue && last === slot) return { run: false, slot, file: "", waiting: false };
-  const target = uniqueBackupFile(backupFolders(dir).daily, "veresiye-gunluk", now);
+  const target = uniqueBackupFile(backupFolders(dir).daily, "veresiye-gunluk", now, settings.get("firma_adi") || "");
   return { run: true, slot: due, file: target.file, name: target.name, waiting: false };
 }
 
@@ -231,7 +259,7 @@ export function manualBackupName(dir, now = new Date()) {
 
 export function writeManualBackup(db, dir, now = new Date()) {
   ensureBackupFolders(dir);
-  const target = manualBackupName(dir, now);
+  const target = uniqueBackupFile(backupFolders(dir).manual, "veresiye-elle", now, firmaAyar(db));
   vacuumInto(db, target.file);
   rotateManual(dir);
   return target.name;
@@ -578,7 +606,7 @@ export function restoreFromClosedFile({
     throw error;
   }
   const archivedPrevious = archiveExistingPrevious(dataFile);
-  const safety = uniqueBackupFile(backupFolders(backupDir).restore, "veresiye-geri-yukleme");
+  const safety = uniqueBackupFile(backupFolders(backupDir).restore, "veresiye-geri-yukleme", new Date(), yedekIcindekiFirma(dataFile));
   copyVerifiedDatabase(dataFile, safety.file);
   quarantineRestoreTemps(dataFile);
   let selected;

@@ -4,7 +4,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Stage = Join-Path $env:TEMP "veresiye-paket-stage"
-$Out = Join-Path $PSScriptRoot "cikti"
+$Out = Join-Path $env:TEMP "veresiye-paket-out"
+$Final = Join-Path $PSScriptRoot "cikti"
 $Iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 $Csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $Node = "C:\Program Files\nodejs\node.exe"
@@ -27,7 +28,9 @@ New-Item -ItemType Directory -Force -Path (Join-Path $Stage "hizmet") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "runtime") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "terminal") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "assets") | Out-Null
+if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
+New-Item -ItemType Directory -Force -Path $Final | Out-Null
 
 Copy-Item (Join-Path $Root "src\*") (Join-Path $Stage "src") -Recurse -Force
 Copy-Item (Join-Path $Root "public\*") (Join-Path $Stage "public") -Recurse -Force
@@ -63,12 +66,17 @@ if ($LASTEXITCODE -ne 0) { throw "Masaustu programi derlenemedi." }
 & $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
 if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
 
-Get-ChildItem $Out -File -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
+$lisansBelgesi = Get-ChildItem $Stage -Recurse -File -Filter "*.lic.json" -ErrorAction SilentlyContinue
+if ($lisansBelgesi) { throw "Paket lisans belgesi iceriyor: $($lisansBelgesi.FullName -join ', ')" }
+
+$setup = Join-Path $Out "$Ad.exe"
+$hedef = Join-Path $Final "$Ad.exe"
+if (Test-Path $hedef) { throw "Kurulum dosyasi zaten var, uzerine yazilmadi: $hedef" }
 
 & $Iscc "/DStage=$Stage" "/DOutDir=$Out" "/DAppVersion=$appVersion" "/DSetupName=$Ad" (Join-Path $PSScriptRoot "veresiye.iss")
 if ($LASTEXITCODE -ne 0) { throw "Kurulum dosyasi olusturulamadi." }
 
-$setup = Join-Path $Out "$Ad.exe"
 if (-not (Test-Path $setup)) { throw "Setup.exe yok." }
-Write-Output $setup
-Write-Output ((Get-Item $setup).Length)
+Copy-Item $setup $hedef
+Write-Output $hedef
+Write-Output ((Get-Item $hedef).Length)

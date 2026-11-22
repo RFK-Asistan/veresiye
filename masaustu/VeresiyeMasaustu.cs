@@ -8,6 +8,35 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
+static class PencereOnu
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(System.IntPtr hWnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern System.IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, System.IntPtr processId);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
+
+    public static void Getir(Form form)
+    {
+        if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+        form.Show();
+        form.TopMost = true;
+        System.IntPtr onde = GetForegroundWindow();
+        uint ondeIslem = GetWindowThreadProcessId(onde, System.IntPtr.Zero);
+        uint bu = GetCurrentThreadId();
+        bool baglandi = ondeIslem != 0 && ondeIslem != bu && AttachThreadInput(ondeIslem, bu, true);
+        form.BringToFront();
+        form.Activate();
+        SetForegroundWindow(form.Handle);
+        if (baglandi) AttachThreadInput(ondeIslem, bu, false);
+    }
+}
+
 class LaunchOptions
 {
     public string Root = "";
@@ -207,6 +236,13 @@ class MasaustuForm : Form
             web.CoreWebView2.Settings.IsStatusBarEnabled = false;
             web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             web.CoreWebView2.DocumentTitleChanged += delegate { Text = "Veresiye"; };
+            web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+            {
+                string mesaj = "";
+                try { mesaj = args.TryGetWebMessageAsString(); } catch { return; }
+                if (mesaj == "alarm-ac") PencereOnu.Getir(this);
+                else if (mesaj == "alarm-kapat") TopMost = false;
+            };
             web.Source = new Uri("http://127.0.0.1:" + options.Port + "/?acilis=1");
             splash.Visible = false;
         }

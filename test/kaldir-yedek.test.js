@@ -55,6 +55,35 @@ test("kaldirma once yedek alir sonra canli veriyi siler", async () => {
   assert.equal(uninstallBackupDir(env), path.join(home, "Documents", "Veresiye-Kaldirma-Yedekleri"));
 });
 
+test("kaldirma lisans belgesini bildirir, ulasamazsa marker birakir", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-lisans-kaldir-"));
+  const programData = path.join(root, "ProgramData");
+  const home = path.join(root, "Home");
+  const dataRoot = path.join(programData, "Veresiye");
+  fs.mkdirSync(path.join(dataRoot, "lisans"), { recursive: true });
+  const numara = "LY-2026-000002-K7MNPQRSTUVW";
+  fs.writeFileSync(path.join(dataRoot, "lisans", "belge.lic.json"), JSON.stringify({
+    icerik: { lisans_no: numara },
+    imza: "a".repeat(88),
+  }));
+  const env = { ProgramData: programData, USERPROFILE: home, LOCALAPPDATA: path.join(root, "Local") };
+  let gelen = null;
+  const result = await backupAndClearLiveData({
+    env,
+    now: new Date("2026-11-22T01:00:00"),
+    bildir: async (bildirim) => {
+      gelen = bildirim;
+      return { bildirildi: false };
+    },
+  });
+  assert.equal(gelen.numara, numara);
+  assert.equal(fs.existsSync(dataRoot), false);
+  assert.equal(result.lisansBildirildi, false);
+  const marker = JSON.parse(fs.readFileSync(result.lisansMarkeri, "utf8"));
+  assert.equal(marker.numara, numara);
+  assert.equal(marker.imza, "a".repeat(88));
+});
+
 test("kurulum kaldirma adiminda kaldir-yedek calisir", () => {
   const script = fs.readFileSync(path.resolve("kurulum", "veresiye.iss"), "utf8");
   assert.match(script, /src\\kaldir-yedek\.js/);

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { startAnnouncer } from "./discover.js";
 import { clearTransferMarker, parkDatabaseFile, readTransferMarker } from "./aktarim.js";
 import { hashPassword, newToken, verifyPassword } from "./auth.js";
-import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, mirrorBackupFile, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan } from "./backup.js";
+import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, mirrorBackupFile, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan, yedekIcindekiFirma } from "./backup.js";
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
@@ -22,6 +22,7 @@ import {
   resolveSmtpTarget,
 } from "./mail.js";
 import { appendLog, removeDatabaseSidecars, resolveLocations } from "./paths.js";
+import { aktivasyonGetir, basvuruGonder, bekleyenBasvuruyuGonder, bekleyenKaldirmayiGonder, girisSifirlamasiniBirak, girisSifirlamasiniGetir, lisansBelgesiYenile, lisansDosyalariniTemizle, lisansKlasoru, lisansOzeti, LisansBaskaBilgisayar, LisansKaldirildi } from "./lisans.js";
 import { APP_VERSION, SCHEMA_VERSION } from "./version.js";
 import {
   REASONS,
@@ -117,6 +118,11 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function assertLisansYazma() {
+  const ozet = lisansOzeti({ kaydet: true });
+  if (!ozet.yazilabilir) throw new HttpError(403, ozet.uyari || "Lisans yeni kayda izin vermiyor.");
 }
 
 const CONFLICT_MESSAGE = "Bu kayıt başka bir kullanıcı tarafından değiştirildi. Lütfen yeniden görüntüleyin.";
@@ -417,14 +423,97 @@ function taskStamp(body) {
   return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
 
-function publicTask(row) {
+function publicTask(row, makineler = []) {
   return {
     id: row.id,
     note: row.note,
     remindAt: row.remind_at,
     alarm: Boolean(row.alarm),
     silenced: Boolean(row.silenced_at),
+    makineler,
   };
+}
+
+function olayTarihiFrom(body) {
+  const yazi = String(body.olayTarihi || "").trim();
+  if (!yazi) return istanbulToday();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(yazi)) throw new HttpError(400, "Tarih seçin.");
+  if (yazi > istanbulToday()) throw new HttpError(400, "İleri tarih yazılamaz.");
+  return yazi;
+}
+
+function icerikNotuFrom(body) {
+  return String(body.icerikNotu || "").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function firmaYazimi(deger) {
+  return String(deger || "").replace(/\s+/g, " ").trim();
+}
+
+function firmaAyariniDoldur() {
+  if (dbx.getSetting(db, "firma_adi")) return;
+  try {
+    const dosya = path.join(lisansKlasoru(), "basvuru.json");
+    if (!fs.existsSync(dosya)) return;
+    const govde = JSON.parse(fs.readFileSync(dosya, "utf8"));
+    const firma = firmaYazimi(govde.firma);
+    if (firma) dbx.setSetting(db, "firma_adi", firma);
+  } catch { /* başvuru yok */ }
+}
+
+function anaMakina(session) {
+  return session.role === "owner" && session.machine === ownerDeskName();
+}
+
+function makineleriSec(body, alarm, session) {
+  if (!alarm) return [];
+  const bilinen = new Set(machineList().map((item) => item.name));
+  if (!Object.hasOwn(body, "makineler")) return bilinen.has(session.machine) ? [session.machine] : ["Ana makina"];
+  const liste = Array.isArray(body.makineler) ? body.makineler.map((ad) => String(ad || "").trim()).filter(Boolean) : [];
+  const secilen = [...new Set(liste.filter((ad) => bilinen.has(ad)))];
+  if (secilen.length < 1) throw new HttpError(400, "Alarm için en az bir bilgisayar seçin.");
+  return secilen;
+}
+
+function hatirlatmaKartlari(rows) {
+  const kullanicilar = dbx.listUsers(db);
+  const atama = machineUsers();
+  const ad = (id) => kullanicilar.find((user) => Number(user.id) === Number(id))?.display_name || "";
+  return rows.map((row) => ({
+    id: row.id,
+    note: row.note || "",
+    remindAt: row.remind_at || "",
+    createdAt: row.created_at || "",
+    author: row.author || "",
+    hedefler: (() => {
+      const liste = dbx.taskHedefleri(db, row.id);
+      if (!liste.length) return [{ machine: "Yazan", kisi: row.author || "" }];
+      return liste.map((machine) => {
+        const kisi = machine === ownerDeskName() ? "Ana makina kullanıcısı" : (ad(atama[machine]) || "Atanmamış");
+        return { machine, kisi };
+      });
+    })(),
+    olaylar: dbx.listTaskOlayFor(db, row.id).map((olay) => ({
+      machine: olay.machine,
+      userName: olay.user_name,
+      action: olay.action,
+      at: olay.at,
+    })),
+  }));
+}
+
+function hatirlatmaOlayi(session, rows, action, detail = "") {
+  const at = nowIso();
+  for (const row of rows) {
+    dbx.logTaskOlay(db, {
+      reminderId: row.id,
+      machine: session.machine,
+      userName: session.display_name || session.username || "",
+      action,
+      at,
+      detail,
+    });
+  }
 }
 
 function reasonFrom(body) {
@@ -733,6 +822,8 @@ function statementView(req) {
       memberName: row.member_name,
       amountKurus: row.type === "veresiye" ? Number(row.rounded_kurus || 0) : Number(row.amount_kurus || 0),
       createdAt: row.created_at,
+      olayTarihi: row.olay_tarihi || "",
+      icerikNotu: row.icerik_notu || "",
     })),
   };
 }
@@ -750,26 +841,126 @@ function transferPending() {
   return Boolean(db && readTransferMarker(DATA) && dbx.countUsers(db) > 0);
 }
 
-function statusBody(req) {
+let bulutYenileme = 0;
+let girisYenilendi = "";
+
+function bulutuYokla() {
+  const simdi = Date.now();
+  if (simdi - bulutYenileme < 15 * 60 * 1000) return;
+  bulutYenileme = simdi;
+  lisansBelgesiYenile().catch(() => {});
+  bekleyenBasvuruyuGonder().catch(() => {});
+}
+
+let girisYoklandi = 0;
+
+async function girisKapisiniYokla() {
+  const simdi = Date.now();
+  if (simdi - girisYoklandi < 60 * 1000) return;
+  girisYoklandi = simdi;
+  const ozet = lisansOzeti();
+  if (!ozet.kullanilabilir || !ozet.lisansNo) return;
+  const gelen = await girisSifirlamasiniGetir(ozet.lisansNo);
+  if (!gelen) return;
+  const kullanici = String(gelen.kullanici || "").trim();
+  const tuz = String(gelen.tuz || "");
+  const ozetHash = String(gelen.ozet || "");
+  if (kullanici.length < 3 || kullanici.length > 40) return;
+  if (!/^[a-f0-9]{32}$/.test(tuz) || !/^[a-f0-9]{64}$/.test(ozetHash)) return;
+  const sonuc = dbx.ownerGirisiniYenile(db, { username: kullanici, passwordHash: ozetHash, passwordSalt: tuz });
+  if (!sonuc.tamam) return;
+  await girisSifirlamasiniBirak(ozet.lisansNo);
+  girisYenilendi = kullanici;
+}
+
+function kurulumYedekDosyasi() {
+  return path.join(path.dirname(DATA), "kurulum-yedek.secildi");
+}
+
+function bosKurulumdaLisansTemizle() {
+  if (dbx.countUsers(db) > 0) return;
+  if (fs.existsSync(kurulumYedekDosyasi())) return;
+  lisansDosyalariniTemizle(lisansKlasoru());
+}
+
+function bosKurulumDosyasi() {
+  return path.join(path.dirname(DATA), "kurulum-bos.secildi");
+}
+
+function kurulumYedekKayitlari() {
+  const katalog = listBackupCatalog(BACKUP_DIR);
+  const turler = {
+    uninstall: "Kaldırma yedeği",
+    update: "Kurulum yedeği",
+    daily: "Günlük yedek",
+    manual: "Elle alınan yedek",
+    legacy: "Eski yedek",
+    restore: "Geri yükleme kopyası",
+  };
+  return ["uninstall", "update", "daily", "manual", "legacy", "restore"].flatMap((category) =>
+    (katalog[category] || []).map((dosya) => ({
+      category,
+      name: dosya.name,
+      tur: turler[category] || category,
+      tarih: String(dosya.date || "").split("-").reverse().join("."),
+      saat: dosya.time || "",
+    }))
+  );
+}
+
+async function statusBody(req) {
+  bulutuYokla();
+  await girisKapisiniYokla().catch(() => {});
+  const yenilenenGiris = girisYenilendi;
+  girisYenilendi = "";
   let offer = readTransferMarker(DATA);
   if (offer && dbx.countUsers(db) === 0) {
     clearTransferMarker(DATA);
     offer = null;
   }
   const pending = Boolean(offer) && dbx.countUsers(db) > 0;
+  const yerel = isLocalRequest(req);
+  bosKurulumdaLisansTemizle();
+  const taze = dbx.countUsers(db) === 0 && !fs.existsSync(bosKurulumDosyasi());
+  const yedekler = yerel && (pending || taze) ? kurulumYedekKayitlari() : [];
   return {
     needsSetup: dbx.countUsers(db) === 0,
     transferChoice: pending,
-    transferLocal: pending && isLocalRequest(req),
+    transferLocal: pending && yerel,
+    kurulumSecimi: yerel && taze && yedekler.length > 0,
+    kurulumYedekleri: yedekler,
+    kurulumYedekten: yerel && fs.existsSync(kurulumYedekDosyasi()) && !lisansOzeti().kullanilabilir,
     machines: machineList().filter((item) => item.active).map((item) => item.name),
     appVersion: APP_VERSION,
     schemaVersion: dbx.schemaVersion(db),
+    lisans: lisansOzeti(),
+    girisYenilendi: yenilenenGiris,
   };
 }
 
 const routes = [
   ["GET", "/api/status", (req) => statusBody(req)],
+  ["POST", "/api/lisans/aktive", async (req) => {
+    if (!isLocalRequest(req)) throw new HttpError(403, "Aktivasyon yalnız bu bilgisayardan yapılır.");
+    const body = await readBody(req);
+    const numara = body.kod || body.numara || "";
+    let sonuc;
+    try {
+      firmaAyariniDoldur();
+      sonuc = await aktivasyonGetir(numara, { firma: dbx.getSetting(db, "firma_adi") || "" });
+    } catch (error) {
+      if (error instanceof LisansKaldirildi || error instanceof LisansBaskaBilgisayar) {
+        lisansDosyalariniTemizle(lisansKlasoru());
+        throw new HttpError(400, error.message);
+      }
+      throw error;
+    }
+    if (!sonuc.tamam) throw new HttpError(400, sonuc.hata);
+    try { fs.rmSync(kurulumYedekDosyasi(), { force: true }); } catch { /* yedek işareti yoktu */ }
+    return { ok: true, lisans: sonuc.ozet };
+  }],
   ["POST", "/api/transfer-choice", async (req) => chooseTransfer(req)],
+  ["POST", "/api/kurulum-veri", async (req) => chooseKurulumVeri(req)],
   ["GET", "/api/discover", (req) => {
     const nonce = new URL(req.url, "http://127.0.0.1").searchParams.get("n") || "";
     if (!/^[A-Za-z0-9]{8,40}$/.test(nonce)) throw new HttpError(400, "Keşif isteği geçersiz.");
@@ -806,6 +997,15 @@ const routes = [
     if (mailPassword && mailPassword.length < 4) {
       throw new HttpError(400, "E-posta gönderim şifresi en az 4 karakter olmalı.");
     }
+    const firmaAdi = String(body.firmaAdi || "").replace(/\s+/g, " ").trim();
+    const telefon = String(body.telefon || "").trim();
+    const basvuruIstendi = Boolean(firmaAdi || telefon);
+    if (basvuruIstendi) {
+      if (firmaAdi.length < 2 || firmaAdi.length > 160) throw new HttpError(400, "Firma adı en az 2 karakter olmalı.");
+      const rakam = telefon.replace(/\D/g, "");
+      if (rakam.length < 10 || rakam.length > 15) throw new HttpError(400, "Geçerli bir cep telefonu yazın.");
+      if (!email) throw new HttpError(400, "E-posta gerekli.");
+    }
     const login = hashPassword(password);
     const action = hashPassword(actionPassword);
     const createdAt = nowIso();
@@ -830,10 +1030,15 @@ const routes = [
       createdAt,
       expiresAt: new Date(Date.now() + SESSION_MS).toISOString(),
     });
+    let basvuru = { gonderildi: false, bekliyor: false };
+    if (firmaAdi) dbx.setSetting(db, "firma_adi", firmaAdi);
+    if (basvuruIstendi && !fs.existsSync(kurulumYedekDosyasi())) {
+      basvuru = await basvuruGonder({ firma: firmaAdi, yetkili: displayName, eposta: email, telefon });
+    }
     return {
       status: 200,
       headers: { "Set-Cookie": cookie(token) },
-      body: { ok: true },
+      body: { ok: true, basvuru },
     };
   }],
   ["POST", "/api/login", async (req) => {
@@ -878,6 +1083,8 @@ const routes = [
       totals: dbx.totals(db, from, to),
       dueCount: due.length,
       pendingCount: session.role === "owner" ? dbx.countPending(db) : 0,
+      geriyeSayisi: anaMakina(session) ? dbx.countGeriye(db) : 0,
+      pasifSayisi: anaMakina(session) ? dbx.countPasifGorulmemis(db) : 0,
       reminderHidden: dbx.reminderHidden(db, session.machine, istanbulToday()),
       backup: {
         lastSlot: dbx.getSetting(db, "last_backup_slot"),
@@ -895,6 +1102,7 @@ const routes = [
   }],
   ["POST", "/api/customers", async (req) => {
     const session = requireUser(req);
+    assertLisansYazma();
     const holdMs = Number(process.env.VERESIYE_WRITE_HOLD_MS || 0);
     if (holdMs > 0) await new Promise((resolve) => setTimeout(resolve, holdMs));
     const body = await readBody(req);
@@ -1071,6 +1279,7 @@ const routes = [
   }],
   ["POST", "/api/veresiye", async (req) => {
     const session = requireUser(req);
+    assertLisansYazma();
     const body = await readBody(req);
     const customer = dbx.getCustomerRow(db, Number(body.customerId));
     if (!customer) throw new HttpError(404, "Hasta seçin.");
@@ -1095,6 +1304,8 @@ const routes = [
         memberName: member ? member.name : customer.name,
         type: "veresiye",
         content,
+        icerikNotu: icerikNotuFrom(body),
+        olayTarihi: olayTarihiFrom(body),
         amountKurus: numbers.amount,
         roundedKurus: numbers.rounded,
         roundingKurus: numbers.rounding,
@@ -1139,6 +1350,7 @@ const routes = [
     if (writeoff === 0 && writeoffType) throw new HttpError(400, "Yuvarlama veya iskonto tutarını yazın.");
     const key = requestKey(body.requestId);
     const createdAt = nowIso();
+    const tahsilatGunu = channel === "iade" ? istanbulToday() : olayTarihiFrom(body);
     const result = dbx.withTransaction(db, () => {
       if (key) {
         const prior = dbx.findRequestKey(db, key);
@@ -1202,6 +1414,7 @@ const routes = [
           memberName: customer.name,
           type: "tahsilat",
           content: channelLabel,
+          olayTarihi: tahsilatGunu,
           amountKurus: tahsilat,
           roundedKurus: null,
           roundingKurus: null,
@@ -1326,10 +1539,20 @@ const routes = [
       report.deleted = dbx.listAudit(db, from, to, ["sil"]).map(publicAudit);
       report.edited = dbx.listAudit(db, from, to, ["duzelt"]).map(publicAudit);
     }
+    report.pasifler = dbx.listPasifOzet(db).map((row) => ({
+      id: row.id,
+      name: row.name,
+      phoneDisplay: formatPhone(row.phone),
+      sebep: row.pasif_sebep,
+      not: row.pasif_not,
+      at: row.pasif_at,
+      byName: row.pasif_by_name,
+      balance: row.balance,
+    }));
     return report;
   }],
   ["GET", "/api/ledger", (req) => {
-    requireOwner(req);
+    const session = requireOwner(req);
     const url = new URL(req.url, "http://local");
     const [from, to] = rangeFrom(url);
     return {
@@ -1337,6 +1560,27 @@ const routes = [
         ...row,
         typeLabel: typeLabel(row.type),
       })),
+      geriye: anaMakina(session) ? dbx.listGeriye(db).map((row) => ({
+        id: row.id,
+        type: row.type,
+        typeLabel: typeLabel(row.type),
+        content: row.content,
+        customerName: row.customer_name,
+        olayTarihi: row.olay_tarihi,
+        createdAt: row.created_at,
+        createdBy: row.created_by_name,
+        machine: row.machine,
+        amountKurus: row.type === "veresiye" ? Number(row.rounded_kurus || 0) : Number(row.amount_kurus || 0),
+      })) : [],
+      pasifler: anaMakina(session) ? dbx.listPasifGorulmemis(db).map((row) => ({
+        id: row.id,
+        name: row.name,
+        sebep: row.pasif_sebep,
+        not: row.pasif_not,
+        at: row.pasif_at,
+        byName: row.pasif_by_name,
+      })) : [],
+      hatirlatmalar: anaMakina(session) ? hatirlatmaKartlari(dbx.listHatirlatmaYazismalari(db)) : [],
     };
   }],
   ["GET", "/api/audit", (req) => {
@@ -1371,16 +1615,19 @@ const routes = [
   }],
   ["GET", "/api/task-reminders", (req) => {
     const session = requireUser(req);
-    return { rows: dbx.listTaskReminders(db, session.id).map(publicTask) };
+    return {
+      rows: dbx.listTaskReminders(db, session.id).map((row) => publicTask(row, dbx.taskHedefleri(db, row.id))),
+    };
   }],
   ["GET", "/api/task-reminders/pending", (req) => {
     const session = requireUser(req);
     const now = istanbulMinuteStamp();
     const today = istanbulToday();
-    const rows = dbx.listTaskReminders(db, session.id).map(publicTask);
+    const rows = dbx.listTaskReminders(db, session.id).map((row) => publicTask(row, dbx.taskHedefleri(db, row.id)));
+    const ringing = dbx.dueTasksForMachine(db, session.machine, session.id, now).map((row) => publicTask(row, dbx.taskHedefleri(db, row.id)));
     return {
       today: rows.filter((row) => row.remindAt.startsWith(today)),
-      ringing: rows.filter((row) => !row.silenced && row.remindAt <= now),
+      ringing,
     };
   }],
   ["POST", "/api/task-reminders", async (req) => {
@@ -1389,12 +1636,18 @@ const routes = [
     const note = taskNote(body.note);
     const remindAt = taskStamp(body);
     if (remindAt <= istanbulMinuteStamp()) throw new HttpError(400, "Hatırlatma ileri bir zaman olmalı.");
-    const id = dbx.insertTaskReminder(db, {
-      userId: session.id,
-      note,
-      remindAt,
-      alarm: Boolean(body.alarm),
-      now: nowIso(),
+    const alarm = Boolean(body.alarm);
+    const makineler = makineleriSec(body, alarm, session);
+    const id = dbx.withTransaction(db, () => {
+      const reminderId = dbx.insertTaskReminder(db, {
+        userId: session.id,
+        note,
+        remindAt,
+        alarm,
+        now: nowIso(),
+      });
+      dbx.replaceTaskHedef(db, reminderId, makineler);
+      return reminderId;
     });
     return { id };
   }],
@@ -1407,12 +1660,16 @@ const routes = [
     const remindAt = taskStamp(body);
     const alarm = Boolean(body.alarm);
     const changed = remindAt !== current.remind_at || alarm !== Boolean(current.alarm);
-    dbx.updateTaskReminder(db, current.id, session.id, {
-      note,
-      remindAt,
-      alarm,
-      silencedAt: alarm && changed ? null : current.silenced_at,
-      now: nowIso(),
+    const makineler = makineleriSec(body, alarm, session);
+    dbx.withTransaction(db, () => {
+      dbx.updateTaskReminder(db, current.id, session.id, {
+        note,
+        remindAt,
+        alarm,
+        silencedAt: alarm && changed ? null : current.silenced_at,
+        now: nowIso(),
+      });
+      dbx.replaceTaskHedef(db, current.id, makineler);
     });
     return { ok: true };
   }],
@@ -1424,17 +1681,113 @@ const routes = [
     dbx.deleteTaskReminder(db, current.id, session.id);
     return { ok: true };
   }],
+  ["POST", "/api/task-reminders/sessiz", (req) => {
+    const session = requireUser(req);
+    const rows = dbx.dueTasksForMachine(db, session.machine, session.id, istanbulMinuteStamp());
+    hatirlatmaOlayi(session, rows, "sessiz");
+    return { ok: true };
+  }],
   ["POST", "/api/task-reminders/silence", (req) => {
     const session = requireUser(req);
-    dbx.silenceDueTasks(db, session.id, istanbulMinuteStamp(), nowIso());
+    const rows = dbx.dueTasksForMachine(db, session.machine, session.id, istanbulMinuteStamp());
+    dbx.touchDueOnMachine(db, rows.map((row) => row.id), { action: "sessiz", when: nowIso() });
+    hatirlatmaOlayi(session, rows, "sessiz");
     return { ok: true };
   }],
   ["POST", "/api/task-reminders/snooze", (req) => {
     const session = requireUser(req);
-    const now = istanbulMinuteStamp();
     const next = istanbulMinuteStamp(new Date(Date.now() + 5 * 60 * 1000));
-    dbx.snoozeDueTasks(db, session.id, now, next, nowIso());
+    const rows = dbx.dueTasksForMachine(db, session.machine, session.id, istanbulMinuteStamp());
+    dbx.touchDueOnMachine(db, rows.map((row) => row.id), { action: "ertele", when: nowIso(), next });
+    hatirlatmaOlayi(session, rows, "ertele", next);
     return { ok: true, remindAt: next };
+  }],
+  ["POST", "/api/task-reminders/kapat", async (req) => {
+    const session = requireUser(req);
+    const body = await readBody(req);
+    const user = dbx.findUser(db, session.id);
+    if (!user || !verifyPassword(String(body.password || ""), user.password_salt, user.password_hash)) {
+      throw new HttpError(403, "Giriş şifresi hatalı.");
+    }
+    const rows = dbx.dueTasksForMachine(db, session.machine, session.id, istanbulMinuteStamp());
+    dbx.touchDueOnMachine(db, rows.map((row) => row.id), { action: "kapat", when: nowIso() });
+    hatirlatmaOlayi(session, rows, "kapat");
+    return { ok: true };
+  }],
+  ["POST", "/api/customers/pasif", async (req) => {
+    const session = requireUser(req);
+    const body = await readBody(req);
+    const customer = dbx.getCustomerRow(db, Number(body.id));
+    if (!customer) throw new HttpError(404, "Hasta bulunamadı.");
+    const sebep = ["Vefat", "Adres değişikliği", "Diğer"].includes(body.sebep) ? body.sebep : "";
+    if (!sebep) throw new HttpError(400, "Pasif gerekçesini seçin.");
+    const not = String(body.not || "").replace(/\s+/g, " ").trim();
+    if (sebep === "Diğer" && not.length < 2) throw new HttpError(400, "Diğer için kısa bir not yazın.");
+    dbx.setPasif(db, customer.id, { sebep, not, at: nowIso(), byName: session.display_name || session.username || "" });
+    return { ok: true };
+  }],
+  ["POST", "/api/customers/aktif", async (req) => {
+    const session = requireUser(req);
+    if (!anaMakina(session)) throw new HttpError(403, "Kartı yalnız ana makina açar.");
+    const body = await readBody(req);
+    const customer = dbx.getCustomerRow(db, Number(body.id));
+    if (!customer) throw new HttpError(404, "Hasta bulunamadı.");
+    dbx.setAktif(db, customer.id);
+    return { ok: true };
+  }],
+  ["POST", "/api/pasif/goruldu", async (req) => {
+    const session = requireUser(req);
+    if (!anaMakina(session)) throw new HttpError(403, "Bu işaret yalnız ana makinada.");
+    const body = await readBody(req);
+    dbx.markPasifGoruldu(db, Number(body.id));
+    return { ok: true, pasifSayisi: dbx.countPasifGorulmemis(db), geriyeSayisi: dbx.countGeriye(db) };
+  }],
+  ["POST", "/api/customers/sil", async (req) => {
+    const session = requireUser(req);
+    const body = await readBody(req);
+    const customer = dbx.getCustomerRow(db, Number(body.id));
+    if (!customer) throw new HttpError(404, "Hasta bulunamadı.");
+    const adet = dbx.movementCount(db, customer.id);
+    if (adet > 0 && !anaMakina(session)) {
+      throw new HttpError(403, "Ekstresinde hareket olan kart terminalden silinemez.");
+    }
+    dbx.withTransaction(db, () => dbx.deleteCustomer(db, customer.id));
+    audit(session, {
+      action: "sil",
+      entity: "customer",
+      entityId: customer.id,
+      summary: `${customer.name} kartı silindi.`,
+    });
+    broadcast();
+    return { ok: true };
+  }],
+  ["POST", "/api/backups/sil", async (req) => {
+    const session = requireUser(req);
+    if (!anaMakina(session)) throw new HttpError(403, "Yedek silmek yalnız ana makinada.");
+    const body = await readBody(req);
+    const liste = Array.isArray(body.dosyalar) ? body.dosyalar : [];
+    if (!liste.length) throw new HttpError(400, "Silinecek yedek seçin.");
+    const silinen = [];
+    for (const kayit of liste) {
+      let file = "";
+      try {
+        file = assertRestoreSource(BACKUP_DIR, kayit.category, kayit.name);
+      } catch (error) {
+        throw new HttpError(400, error.message || "Yedek silinemedi.");
+      }
+      removeDatabaseSidecars(file);
+      fs.rmSync(file, { force: true });
+      silinen.push(path.basename(file));
+    }
+    logLine(`Yedek silindi: ${silinen.join(", ")}`);
+    return { ok: true, silinen };
+  }],
+  ["POST", "/api/geriye/goruldu", async (req) => {
+    const session = requireUser(req);
+    if (!anaMakina(session)) throw new HttpError(403, "Bu işaret yalnız ana makinada.");
+    const body = await readBody(req);
+    dbx.markGeriye(db, Number(body.id));
+    return { ok: true, geriyeSayisi: dbx.countGeriye(db), pasifSayisi: dbx.countPasifGorulmemis(db) };
   }],
   ["POST", "/api/password", async (req) => {
     const session = requireUser(req);
@@ -1581,6 +1934,11 @@ const routes = [
   }],
   ["GET", "/api/settings", (req) => {
     const session = requireUser(req);
+    const hatirlatmalar = hatirlatmaKartlari(dbx.listHatirlatmaYazismalari(db).filter((row) => {
+      if (Number(row.user_id) === Number(session.id)) return true;
+      return dbx.taskHedefleri(db, row.id).includes(session.machine);
+    }));
+    if (!anaMakina(session)) return { hatirlatmalar };
     const catalog = listBackupCatalog(BACKUP_DIR);
     const keep = readBackupKeep({ get: (key) => dbx.getSetting(db, key) });
     const email = ownerEmail();
@@ -1599,7 +1957,8 @@ const routes = [
       backupCatalog: session.role === "owner" ? catalog : { daily: [], manual: [], update: [], restore: [], safety: [], legacy: [] },
       users: session.role === "owner" ? dbx.listUsers(db) : [],
       machines: session.role === "owner" ? machineUsers() : {},
-      desks: session.role === "owner" ? machineList() : [],
+      desks: machineList(),
+      hatirlatmalar,
     };
   }],
   ["POST", "/api/machines", async (req) => {
@@ -1820,6 +2179,119 @@ function restoreFailureText(error) {
   return "Geri yükleme yapılmadı. Mevcut veriler duruyor.";
 }
 
+async function kurulumBosVeriyeDon() {
+  if (maintenance || shuttingDown) throw new HttpError(503, "İşlem sürüyor. Kayıtlar yerinde duruyor.");
+  maintenance = true;
+  let parked = "";
+  let closed = false;
+  try {
+    await waitForWrites();
+    await waitForBackupIdle();
+    const point = dbx.checkpointDatabase(db);
+    if (Number(point?.busy ?? 0) > 0) throw new HttpError(503, "Veritabanı meşgul. Kayıtlar yerinde duruyor.");
+    const closing = db;
+    db = null;
+    closed = true;
+    closing.close();
+    removeDatabaseSidecars(DATA);
+    parked = parkDatabaseFile(DATA);
+    reopenLive();
+    closed = false;
+    logLine(`Kurulum boş veriye döndü. Açılan yedek duruyor: ${parked}`);
+  } catch (error) {
+    if (closed || !db) {
+      if (!fs.existsSync(DATA) && parked && fs.existsSync(parked)) {
+        try { fs.renameSync(parked, DATA); } catch { /* önceki dosya duruyor */ }
+      }
+      try {
+        reopenLive();
+        closed = false;
+      } catch (reopenError) {
+        logLine(`Veritabanı açılamadı: ${reopenError.message}`);
+        throw new HttpError(503, "Veritabanı kullanıma açılmadı. Seçilen yedek dosyası duruyor.");
+      }
+    }
+    if (error?.status) throw error;
+    logLine(error.message);
+    throw new HttpError(503, "Boş veri açılmadı. Seçilen yedek dosyası duruyor.");
+  } finally {
+    if (db) maintenance = false;
+  }
+}
+
+async function chooseKurulumVeri(req) {
+  if (!isLocalRequest(req)) throw new HttpError(403, "Bu seçim yalnız ana makinadan yapılır.");
+  const body = await readBody(req);
+  if (body.secim === "bos") {
+    if (dbx.countUsers(db) > 0) {
+      if (!fs.existsSync(kurulumYedekDosyasi())) throw new HttpError(409, "Kayıtlar duruyor. Boş açılış yalnız yeni kurulumda yapılır.");
+      if (lisansOzeti().kullanilabilir) throw new HttpError(409, "Lisans açılmış. Boş veri bu ekrandan seçilmez.");
+      await kurulumBosVeriyeDon();
+    }
+    fs.mkdirSync(path.dirname(bosKurulumDosyasi()), { recursive: true });
+    fs.writeFileSync(bosKurulumDosyasi(), "bos\n", "utf8");
+    try { fs.rmSync(kurulumYedekDosyasi(), { force: true }); } catch { /* yedek işareti yoktu */ }
+    lisansDosyalariniTemizle(lisansKlasoru());
+    logLine("Kurulum boş veriyle açılacak.");
+    return { ok: true, needsSetup: true };
+  }
+  if (body.secim !== "yedek") throw new HttpError(400, "Kurulum seçimi gerekli.");
+  const yazilanFirma = firmaYazimi(body.firmaAdi);
+  let sourceFile = "";
+  try {
+    sourceFile = assertRestoreSource(BACKUP_DIR, body.category, body.name);
+  } catch (error) {
+    throw new HttpError(400, error.message || "Yedek dosyası seçilemedi.");
+  }
+  const ictekiFirma = yedekIcindekiFirma(sourceFile);
+  if (!yazilanFirma || yazilanFirma !== ictekiFirma) {
+    throw new HttpError(400, "Yedekteki firma adı yazılan adla aynı değil. Yedek açılmadı.");
+  }
+  if (maintenance || shuttingDown) throw new HttpError(503, "İşlem sürüyor. Kayıtlar yerinde duruyor.");
+  maintenance = true;
+  let closed = false;
+  try {
+    await waitForWrites();
+    await waitForBackupIdle();
+    const point = dbx.checkpointDatabase(db);
+    if (Number(point?.busy ?? 0) > 0) throw new HttpError(503, "Veritabanı meşgul. Kayıtlar yerinde duruyor.");
+    const closing = db;
+    db = null;
+    closed = true;
+    closing.close();
+    removeDatabaseSidecars(DATA);
+    const result = restoreFromClosedFile({
+      dataFile: DATA,
+      backupDir: BACKUP_DIR,
+      sourceFile,
+      openDatabase: dbx.openDatabase,
+      schemaVersion: SCHEMA_VERSION,
+    });
+    db = result.db;
+    closed = false;
+    clearTransferMarker(DATA);
+    fs.mkdirSync(path.dirname(kurulumYedekDosyasi()), { recursive: true });
+    fs.writeFileSync(kurulumYedekDosyasi(), "yedek\n", "utf8");
+    logLine(`Kurulum yedeği açıldı: ${body.name}`);
+    return { ok: true, needsSetup: dbx.countUsers(db) === 0 };
+  } catch (error) {
+    if (closed || !db) {
+      try {
+        reopenLive();
+        closed = false;
+      } catch (reopenError) {
+        logLine(`Veritabanı açılamadı: ${reopenError.message}`);
+        throw new HttpError(503, "Veritabanı kullanıma açılmadı. Yedek dosyası duruyor.");
+      }
+    }
+    if (error?.status) throw error;
+    logLine(error.message);
+    throw new HttpError(400, error.message || "Yedek açılamadı. Mevcut kayıtlar duruyor.");
+  } finally {
+    if (db) maintenance = false;
+  }
+}
+
 async function chooseTransfer(req) {
   if (!isLocalRequest(req)) throw new HttpError(403, "Bu seçim yalnız ana makinadan yapılır.");
   const marker = readTransferMarker(DATA);
@@ -1928,6 +2400,10 @@ async function runRestore(req) {
   } catch (error) {
     throw new HttpError(400, error.message || "Yedek dosyası seçilemedi.");
   }
+  const kuruluFirma = firmaYazimi(dbx.getSetting(db, "firma_adi"));
+  if (kuruluFirma && yedekIcindekiFirma(sourceFile) !== kuruluFirma) {
+    throw new HttpError(400, "Bu yedek bu firmanın kaydı değil. Geri yükleme yapılmadı.");
+  }
   if (maintenance) throw new HttpError(503, "Geri yükleme sürüyor. Yeni kayıt alınmıyor.");
   maintenance = true;
   let closed = false;
@@ -2032,6 +2508,8 @@ function publicMovement(row) {
     roundingKurus: row.rounding_kurus,
     remindOn: row.remind_on,
     createdAt: row.created_at,
+    olayTarihi: row.olay_tarihi || "",
+    icerikNotu: row.icerik_notu || "",
     createdBy: row.created_by_name,
     machine: row.machine,
     version: Number(row.version || 1),
@@ -2091,7 +2569,7 @@ async function handleApi(req, res) {
     const url = new URL(req.url, "http://local");
     if (transferPending()) {
       const allowed = (req.method === "GET" && url.pathname === "/api/status")
-        || (req.method === "POST" && (url.pathname === "/api/transfer-choice" || url.pathname === "/api/logout"));
+        || (req.method === "POST" && (url.pathname === "/api/transfer-choice" || url.pathname === "/api/kurulum-veri" || url.pathname === "/api/logout"));
       if (!allowed) {
         send(res, 409, { error: "Önce kayıt aktarımı seçilmeli." });
         return;
@@ -2256,8 +2734,16 @@ if (startedDirectly) {
     process.exit(1);
   });
   server.listen(PORT, "0.0.0.0", () => {
+    bekleyenKaldirmayiGonder().catch(() => {});
     logLine("Veresiye hazır.");
     logLine(`Sürüm: ${APP_VERSION}`);
+    try {
+      const ozet = lisansOzeti();
+      logLine(`Lisans klasörü: ${ozet.klasor}`);
+      logLine(ozet.uyari ? `Lisans: ${ozet.uyari}` : "Lisans zorunlu değil.");
+    } catch (error) {
+      logLine(`Lisans okunamadı: ${error.message}`);
+    }
     announcer = startAnnouncer({
       httpPort: PORT,
       discoverPort: DISCOVER_PORT,

@@ -93,7 +93,7 @@ test("eski veritabanı yedeklenir, kayıt ve bakiye kalır", () => {
   db.close();
   assert.throws(() => openDatabase(file), /Şema yedeği/);
   const again = openDatabase(file, { backupDir });
-  assert.equal(schemaVersion(again), 2);
+  assert.equal(schemaVersion(again), 4);
   assert.equal(Number(again.prepare("SELECT COUNT(*) AS n FROM customers").get().n), 1);
   assert.equal(customerBalance(again, 1), 2500);
   again.close();
@@ -111,13 +111,13 @@ test("yarım kalan şema adımı veriyi silmez", () => {
   fs.mkdirSync(backupDir, { recursive: true });
   fs.copyFileSync(file, backup);
   assert.throws(() => applyMigrations(db, [{
-    version: 3,
+    version: 5,
     up(database) {
       database.prepare("UPDATE customers SET note = 'yarim' WHERE id = 1").run();
       throw new Error("sema kirildi");
     },
-  }], 3), /sema kirildi/);
-  assert.equal(schemaVersion(db), 2);
+  }], 5), /sema kirildi/);
+  assert.equal(schemaVersion(db), 4);
   assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM customers").get().n), 1);
   assert.equal(db.prepare("SELECT note FROM customers WHERE id = 1").get().note, "");
   assert.equal(customerBalance(db, 1), 2500);

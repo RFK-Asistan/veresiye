@@ -1,0 +1,12 @@
+{
+  "name": "veresiye-lisans",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-21",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "veresiye-lisans-db",
+      "database_id": "f9b469f4-09ad-49ce-a833-25c1110b8b79"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { dayBounds, fold } from "../public/format.js";
+import { dayBounds, fold, istanbulToday } from "../public/format.js";
 import { vacuumInto } from "./backup.js";
 import { SCHEMA_VERSION } from "./version.js";
 
@@ -106,6 +106,8 @@ export function openDatabase(file, options = {}) {
     applyMigrations(db, [
       { version: 1, up: baseline },
       { version: 2, up: addPatientDetails },
+      { version: 3, up: addIsletmeAlanlari },
+      { version: 4, up: addPasifGoruldu },
     ]);
     if (existed && options.skipIntegrityCheck !== true) assertDatabaseHealthy(db);
     return db;
@@ -148,6 +150,49 @@ function allowIade(db) {
     CREATE INDEX IF NOT EXISTS idx_mov_customer ON movements(customer_id, created_at);
   `);
   db.exec("PRAGMA foreign_keys = ON");
+}
+
+function kolonVar(db, table, name) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === name);
+}
+
+function addIsletmeAlanlari(db) {
+  ensureColumn(db, "movements", "olay_tarihi", "ALTER TABLE movements ADD COLUMN olay_tarihi TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "movements", "icerik_notu", "ALTER TABLE movements ADD COLUMN icerik_notu TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "movements", "geriye_goruldu", "ALTER TABLE movements ADD COLUMN geriye_goruldu INTEGER NOT NULL DEFAULT 0");
+  if (kolonVar(db, "movements", "created_at")) {
+    const boslar = db.prepare("SELECT id, created_at FROM movements WHERE olay_tarihi = ''").all();
+    const yaz = db.prepare("UPDATE movements SET olay_tarihi = ? WHERE id = ?");
+    for (const row of boslar) {
+      const gun = istanbulToday(new Date(row.created_at));
+      yaz.run(gun && gun !== "Invalid Date" ? gun : String(row.created_at || "").slice(0, 10), row.id);
+    }
+  }
+  ensureColumn(db, "customers", "pasif", "ALTER TABLE customers ADD COLUMN pasif INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "customers", "pasif_sebep", "ALTER TABLE customers ADD COLUMN pasif_sebep TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "customers", "pasif_not", "ALTER TABLE customers ADD COLUMN pasif_not TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "customers", "pasif_at", "ALTER TABLE customers ADD COLUMN pasif_at TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "customers", "pasif_by_name", "ALTER TABLE customers ADD COLUMN pasif_by_name TEXT NOT NULL DEFAULT ''");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS task_reminder_hedef (
+      reminder_id INTEGER NOT NULL,
+      machine TEXT NOT NULL,
+      PRIMARY KEY (reminder_id, machine)
+    );
+    CREATE TABLE IF NOT EXISTS task_reminder_olay (
+      id INTEGER PRIMARY KEY,
+      reminder_id INTEGER NOT NULL,
+      machine TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      at TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT ''
+    );
+  `);
+}
+
+function addPasifGoruldu(db) {
+  ensureColumn(db, "customers", "pasif_goruldu", "ALTER TABLE customers ADD COLUMN pasif_goruldu INTEGER NOT NULL DEFAULT 0");
 }
 
 function addPatientDetails(db) {
@@ -333,6 +378,17 @@ export function createUser(db, user) {
   return Number(info.lastInsertRowid);
 }
 
+export function ownerGirisiniYenile(db, row) {
+  const owner = db.prepare("SELECT id FROM users WHERE role = 'owner' ORDER BY id LIMIT 1").get();
+  if (!owner) return { tamam: false, neden: "Ana makina hesabı yok." };
+  const cakisma = db.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ?").get(row.username, owner.id);
+  if (cakisma) return { tamam: false, neden: "Bu kullanıcı adı başka hesapta var." };
+  db.prepare("UPDATE users SET username = ?, password_hash = ?, password_salt = ? WHERE id = ?")
+    .run(row.username, row.passwordHash, row.passwordSalt, owner.id);
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(owner.id);
+  return { tamam: true };
+}
+
 export function findUserByUsername(db, username) {
   return plain(db.prepare("SELECT * FROM users WHERE username = ?").get(username));
 }
@@ -483,6 +539,11 @@ function decorateCustomer(row, balances, members) {
     note: row.note,
     address: row.address || "",
     createdAt: row.created_at,
+    pasif: Number(row.pasif || 0) === 1,
+    pasifSebep: row.pasif_sebep || "",
+    pasifNot: row.pasif_not || "",
+    pasifAt: row.pasif_at || "",
+    pasifByName: row.pasif_by_name || "",
     balance: Number(balances.get(row.id) || 0),
     family: members.get(row.id) || [],
   };
@@ -605,18 +666,21 @@ export function hideTemplate(db, id) {
 }
 
 export function insertMovement(db, movement) {
+  const olayTarihi = movement.olayTarihi || istanbulToday(new Date(movement.createdAt));
   const info = db.prepare(`
     INSERT INTO movements (
-      customer_id, member_id, member_name, type, content,
+      customer_id, member_id, member_name, type, content, icerik_notu, olay_tarihi,
       amount_kurus, rounded_kurus, rounding_kurus, remind_on,
       created_at, created_by, created_by_name, machine
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     movement.customerId,
     movement.memberId,
     movement.memberName,
     movement.type,
     movement.content || "",
+    movement.icerikNotu || "",
+    olayTarihi,
     movement.amountKurus,
     movement.roundedKurus,
     movement.roundingKurus,
@@ -871,7 +935,7 @@ export function listRangeMovements(db, fromIso, toIso) {
     params.push(toIso);
   }
   return db.prepare(`
-    SELECT m.id, m.type, m.content, m.amount_kurus, m.rounded_kurus, m.rounding_kurus, m.created_at,
+    SELECT m.id, m.type, m.content, m.icerik_notu, m.olay_tarihi, m.amount_kurus, m.rounded_kurus, m.rounding_kurus, m.created_at,
            c.name AS customer_name
     FROM movements m
     JOIN customers c ON c.id = m.customer_id
@@ -884,6 +948,8 @@ export function listRangeMovements(db, fromIso, toIso) {
       customerName: row.customer_name,
       type: row.type,
       createdAt: row.created_at,
+      olayTarihi: row.olay_tarihi || "",
+      icerikNotu: row.icerik_notu || "",
       content: row.content,
       amountKurus: veresiye ? Number(row.rounded_kurus || 0) : Number(row.amount_kurus || 0),
       enteredKurus: veresiye ? Number(row.amount_kurus || 0) : null,
@@ -904,7 +970,7 @@ export function listLedgerMovements(db, fromIso, toIso) {
     params.push(toIso);
   }
   return db.prepare(`
-    SELECT m.id, m.type, m.content, m.amount_kurus, m.rounded_kurus, m.rounding_kurus, m.created_at,
+    SELECT m.id, m.type, m.content, m.icerik_notu, m.olay_tarihi, m.amount_kurus, m.rounded_kurus, m.rounding_kurus, m.created_at,
            m.created_by_name, c.name AS customer_name
     FROM movements m
     JOIN customers c ON c.id = m.customer_id
@@ -917,6 +983,8 @@ export function listLedgerMovements(db, fromIso, toIso) {
       customerName: row.customer_name,
       type: row.type,
       createdAt: row.created_at,
+      olayTarihi: row.olay_tarihi || "",
+      icerikNotu: row.icerik_notu || "",
       content: row.content,
       amountKurus: veresiye ? Number(row.rounded_kurus || 0) : Number(row.amount_kurus || 0),
       enteredKurus: veresiye ? Number(row.amount_kurus || 0) : null,
@@ -984,6 +1052,168 @@ export function updateTaskReminder(db, id, userId, fields) {
 
 export function deleteTaskReminder(db, id, userId) {
   db.prepare("DELETE FROM task_reminders WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
+export function setPasif(db, id, fields) {
+  db.prepare(`
+    UPDATE customers
+    SET pasif = 1, pasif_sebep = ?, pasif_not = ?, pasif_at = ?, pasif_by_name = ?, pasif_goruldu = 0
+    WHERE id = ?
+  `).run(fields.sebep, fields.not || "", fields.at, fields.byName, id);
+}
+
+export function setAktif(db, id) {
+  db.prepare(`
+    UPDATE customers
+    SET pasif = 0, pasif_sebep = '', pasif_not = '', pasif_at = '', pasif_by_name = '', pasif_goruldu = 0
+    WHERE id = ?
+  `).run(id);
+}
+
+export function listPasifOzet(db) {
+  const rows = db.prepare(`
+    SELECT id, name, phone, pasif_sebep, pasif_not, pasif_at, pasif_by_name
+    FROM customers WHERE pasif = 1 ORDER BY name_fold
+  `).all();
+  const balances = balancesFor(db, rows.map((row) => row.id));
+  return rows.map((row) => ({
+    ...plain(row),
+    balance: Number(balances.get(row.id) || 0),
+  }));
+}
+
+function geriyeKosul() {
+  return `deleted_at IS NULL AND type IN ('veresiye','tahsilat') AND olay_tarihi <> '' AND olay_tarihi < substr(datetime(created_at, '+3 hours'), 1, 10)`;
+}
+
+export function countPasifGorulmemis(db) {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE pasif = 1 AND pasif_goruldu = 0").get();
+  return Number(row.n || 0);
+}
+
+export function listPasifGorulmemis(db) {
+  return db.prepare(`
+    SELECT id, name, pasif_sebep, pasif_not, pasif_at, pasif_by_name
+    FROM customers WHERE pasif = 1 AND pasif_goruldu = 0
+    ORDER BY pasif_at, name_fold
+  `).all().map(plain);
+}
+
+export function markPasifGoruldu(db, id) {
+  db.prepare("UPDATE customers SET pasif_goruldu = 1 WHERE id = ? AND pasif = 1").run(id);
+}
+
+export function movementCount(db, customerId) {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM movements WHERE customer_id = ? AND deleted_at IS NULL").get(customerId);
+  return Number(row.n || 0);
+}
+
+export function deleteCustomer(db, id) {
+  const hareketler = db.prepare("SELECT id FROM movements WHERE customer_id = ?").all(id).map((row) => row.id);
+  if (hareketler.length) {
+    const marks = hareketler.map(() => "?").join(",");
+    db.prepare(`DELETE FROM change_requests WHERE movement_id IN (${marks})`).run(...hareketler);
+  }
+  db.prepare("DELETE FROM request_keys WHERE customer_id = ?").run(id);
+  db.prepare("DELETE FROM movements WHERE customer_id = ?").run(id);
+  db.prepare("DELETE FROM family_members WHERE customer_id = ?").run(id);
+  db.prepare("DELETE FROM customers WHERE id = ?").run(id);
+}
+
+export function countGeriye(db) {
+  const row = db.prepare(`SELECT COUNT(*) AS n FROM movements WHERE geriye_goruldu = 0 AND ${geriyeKosul()}`).get();
+  return Number(row.n || 0);
+}
+
+export function listGeriye(db) {
+  return db.prepare(`
+    SELECT m.id, m.type, m.content, m.olay_tarihi, m.created_at, m.created_by_name, m.machine, m.amount_kurus, m.rounded_kurus,
+           c.name AS customer_name
+    FROM movements m
+    JOIN customers c ON c.id = m.customer_id
+    WHERE m.geriye_goruldu = 0
+      AND m.deleted_at IS NULL
+      AND m.type IN ('veresiye','tahsilat')
+      AND m.olay_tarihi <> ''
+      AND m.olay_tarihi < substr(datetime(m.created_at, '+3 hours'), 1, 10)
+    ORDER BY m.created_at DESC, m.id DESC
+  `).all().map(plain);
+}
+
+export function markGeriye(db, id) {
+  db.prepare("UPDATE movements SET geriye_goruldu = 1 WHERE id = ?").run(id);
+}
+
+export function replaceTaskHedef(db, reminderId, machines) {
+  db.prepare("DELETE FROM task_reminder_hedef WHERE reminder_id = ?").run(reminderId);
+  const yaz = db.prepare("INSERT INTO task_reminder_hedef (reminder_id, machine) VALUES (?, ?)");
+  for (const machine of machines) yaz.run(reminderId, machine);
+}
+
+export function taskHedefleri(db, reminderId) {
+  return db.prepare("SELECT machine FROM task_reminder_hedef WHERE reminder_id = ? ORDER BY machine").all(reminderId).map((row) => row.machine);
+}
+
+export function logTaskOlay(db, row) {
+  db.prepare(`
+    INSERT INTO task_reminder_olay (reminder_id, machine, user_name, action, at, detail)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(row.reminderId, row.machine, row.userName, row.action, row.at, row.detail || "");
+}
+
+export function listHatirlatmaYazismalari(db) {
+  return db.prepare(`
+    SELECT t.id, t.user_id, t.note, t.remind_at, t.created_at, u.display_name AS author
+    FROM task_reminders t
+    LEFT JOIN users u ON u.id = t.user_id
+    ORDER BY t.remind_at DESC, t.id DESC
+  `).all().map(plain);
+}
+
+export function listTaskOlayFor(db, reminderId) {
+  return db.prepare(`
+    SELECT id, machine, user_name, action, at, detail
+    FROM task_reminder_olay
+    WHERE reminder_id = ?
+    ORDER BY id
+  `).all(reminderId).map(plain);
+}
+
+export function listTaskOlay(db, limit = 80) {
+  return db.prepare(`
+    SELECT o.id, o.reminder_id, o.machine, o.user_name, o.action, o.at, o.detail, t.note, t.remind_at
+    FROM task_reminder_olay o
+    LEFT JOIN task_reminders t ON t.id = o.reminder_id
+    ORDER BY o.id DESC
+    LIMIT ?
+  `).all(limit).map(plain);
+}
+
+export function dueTasksForMachine(db, machine, userId, stamp) {
+  return db.prepare(`
+    SELECT t.*
+    FROM task_reminders t
+    WHERE t.silenced_at IS NULL AND t.remind_at <= ? AND (
+      EXISTS (SELECT 1 FROM task_reminder_hedef h WHERE h.reminder_id = t.id AND h.machine = ?)
+      OR (
+        NOT EXISTS (SELECT 1 FROM task_reminder_hedef h WHERE h.reminder_id = t.id)
+        AND t.user_id = ?
+      )
+    )
+    ORDER BY t.remind_at, t.id
+  `).all(stamp, machine, userId).map(plain);
+}
+
+export function touchDueOnMachine(db, ids, fields) {
+  if (!ids.length) return;
+  const marks = ids.map(() => "?").join(",");
+  if (fields.action === "ertele") {
+    db.prepare(`UPDATE task_reminders SET remind_at = ?, silenced_at = NULL, updated_at = ? WHERE id IN (${marks})`)
+      .run(fields.next, fields.when, ...ids);
+    return;
+  }
+  db.prepare(`UPDATE task_reminders SET silenced_at = ?, updated_at = ? WHERE id IN (${marks})`)
+    .run(fields.when, fields.when, ...ids);
 }
 
 export function silenceDueTasks(db, userId, stamp, when) {

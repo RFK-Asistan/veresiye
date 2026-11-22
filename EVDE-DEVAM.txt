@@ -1,8 +1,20 @@
 Veresiye — Evde harici diskten devam
 ====================================
 
-Proje klasörü (bu disk):
-  <Disk>:\Veresiye-GitHub
+Resmi çalışma kökü (tek yol):
+  D:\Veresiye-GitHub
+
+Bu klasör Seagate harici diskindedir. Ev ve eczane geliştirmesi
+aynı disk ve aynı klasör üzerinden yapılır.
+
+Çalışma kuralları
+-----------------
+- Geliştirme yalnızca D:\Veresiye-GitHub içinden yürütülür.
+- Harici disk takılı değilse veya bu klasör yoksa işlem durur.
+- Proje başka bir klasöre otomatik kopyalanmaz.
+- C:\Users\eczyu\Desktop\Veresiye ve diğer masaüstü kopyaları
+  geliştirme kökü olarak kullanılmaz.
+- Cursor bu klasörü File → Open Folder veya evde-ac.bat ile açar.
 
 Bu pakette NE VAR / NE YOK
 --------------------------

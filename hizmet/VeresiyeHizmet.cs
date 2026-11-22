@@ -59,6 +59,11 @@ class Host {
         Launch();
     }
 
+    static void CopyEnv(ProcessStartInfo psi, string name) {
+        string value = Environment.GetEnvironmentVariable(name);
+        if (!string.IsNullOrEmpty(value)) psi.EnvironmentVariables[name] = value;
+    }
+
     void Launch() {
         ProcessStartInfo psi = new ProcessStartInfo();
         psi.FileName = cfg.Node;
@@ -75,6 +80,11 @@ class Host {
         psi.EnvironmentVariables["VERESIYE_BACKUP"] = cfg.Backup;
         psi.EnvironmentVariables["VERESIYE_LOG"] = cfg.Log;
         psi.EnvironmentVariables["VERESIYE_PORT"] = cfg.Port.ToString();
+        CopyEnv(psi, "ProgramFiles");
+        CopyEnv(psi, "ProgramFiles(x86)");
+        CopyEnv(psi, "ProgramData");
+        CopyEnv(psi, "VERESIYE_LISANS_DIR");
+        CopyEnv(psi, "VERESIYE_LISANS_ZORUNLU");
         Process started;
         try {
             started = Process.Start(psi);

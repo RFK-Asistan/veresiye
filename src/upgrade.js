@@ -53,7 +53,11 @@ export function backupDatabaseFile(file, dir) {
     db.exec("PRAGMA busy_timeout = 5000");
     const version = schemaVersion(db);
     checkpointDatabase(db);
-    const dest = uniqueBackupFile(path.join(dir, "Guncelleme"), "veresiye-guncelleme");
+    let firma = "";
+    try {
+      firma = db.prepare("SELECT value FROM settings WHERE key = 'firma_adi'").get()?.value || "";
+    } catch { /* eski dosyada ayar tablosu yok */ }
+    const dest = uniqueBackupFile(path.join(dir, "Guncelleme"), "veresiye-guncelleme", new Date(), firma);
     vacuumInto(db, dest.file);
     return { file: dest.file, schemaVersion: version };
   } finally {

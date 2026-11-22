@@ -76,7 +76,7 @@ test("sağlam yedek geri yüklenir, bozuk yedek ve yeni şema reddedilir", () =>
     sourceFile: older,
     openDatabase,
   });
-  assert.equal(schemaVersion(restored.db), 2);
+  assert.equal(schemaVersion(restored.db), 4);
   restored.db.close();
   assert.deepEqual(names(current), ["Eski Deneme"]);
   assert.equal(inspectDatabaseFile(current).check, "ok");
@@ -528,10 +528,10 @@ test("sahip yedeği geri yükler, personel ve bozuk istek giremez", async () => 
 
 test("geri yükleme mevcut giriş şifresini korur ve oturumu sürdürür", async () => {
   const mailFile = path.join(os.tmpdir(), `veresiye-geri-mail-${Date.now()}.jsonl`);
-  const server = startServer(8791, { VERESIYE_MAIL: "memory", VERESIYE_MAIL_FILE: mailFile });
+  const server = startServer(8921, { VERESIYE_MAIL: "memory", VERESIYE_MAIL_FILE: mailFile });
   try {
     await server.ready;
-    const setup = await call(8791, "/api/setup", {
+    const setup = await call(8921, "/api/setup", {
       method: "POST",
       body: {
         displayName: "Eczaci",
@@ -544,27 +544,27 @@ test("geri yükleme mevcut giriş şifresini korur ve oturumu sürdürür", asyn
     });
     assert.equal(setup.status, 200);
     const cookie = setup.cookie;
-    const first = await call(8791, "/api/customers", {
+    const first = await call(8921, "/api/customers", {
       method: "POST",
       cookie,
       body: { name: "Eski Kart", phone: "5321110088", note: "" },
     });
     assert.equal(first.status, 200);
-    const backup = await call(8791, "/api/backup", { method: "POST", cookie });
+    const backup = await call(8921, "/api/backup", { method: "POST", cookie });
     assert.equal(backup.status, 200);
-    const changed = await call(8791, "/api/password", {
+    const changed = await call(8921, "/api/password", {
       method: "POST",
       cookie,
       body: { currentPassword: "eski1", newPassword: "yeni1" },
     });
     assert.equal(changed.status, 200);
-    const second = await call(8791, "/api/customers", {
+    const second = await call(8921, "/api/customers", {
       method: "POST",
       cookie,
       body: { name: "Yeni Kart", phone: "5321110089", note: "" },
     });
     assert.equal(second.status, 200);
-    const restored = await call(8791, "/api/restore", {
+    const restored = await call(8921, "/api/restore", {
       method: "POST",
       cookie,
       body: { category: "manual", name: backup.data.name, actionPassword: "yetkili" },
@@ -572,16 +572,16 @@ test("geri yükleme mevcut giriş şifresini korur ve oturumu sürdürür", asyn
     assert.equal(restored.status, 200, JSON.stringify(restored.data));
     assert.match(restored.data.message, /şifreleriniz aynı kaldı/);
     assert.ok(restored.cookie);
-    const me = await call(8791, "/api/me", { cookie: restored.cookie });
+    const me = await call(8921, "/api/me", { cookie: restored.cookie });
     assert.equal(me.data.user?.username, "eczaci");
-    const customers = await call(8791, "/api/customers", { cookie: restored.cookie });
+    const customers = await call(8921, "/api/customers", { cookie: restored.cookie });
     assert.deepEqual(customers.data.customers.map((row) => row.name), ["Eski Kart"]);
-    const oldLogin = await call(8791, "/api/login", {
+    const oldLogin = await call(8921, "/api/login", {
       method: "POST",
       body: { username: "eczaci", password: "eski1", machine: "Ana makina" },
     });
     assert.equal(oldLogin.status, 401);
-    const newLogin = await call(8791, "/api/login", {
+    const newLogin = await call(8921, "/api/login", {
       method: "POST",
       body: { username: "eczaci", password: "yeni1", machine: "Ana makina" },
     });
