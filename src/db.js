@@ -1170,6 +1170,15 @@ export function listHatirlatmaYazismalari(db) {
   `).all().map(plain);
 }
 
+export function listSilinenHatirlatmalar(db) {
+  return db.prepare(`
+    SELECT id, reminder_id, machine, user_name, at, detail
+    FROM task_reminder_olay
+    WHERE action = 'sil'
+    ORDER BY id DESC
+  `).all().map(plain);
+}
+
 export function listTaskOlayFor(db, reminderId) {
   return db.prepare(`
     SELECT id, machine, user_name, action, at, detail

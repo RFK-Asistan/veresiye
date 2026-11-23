@@ -65,7 +65,27 @@ export function backupDatabaseFile(file, dir) {
   }
 }
 
-export async function upgradeProgram({ installedDir, packageDir, dataFile, backupDir, stop, failAt }) {
+export function finishHeldUpgrade(installedDir) {
+  const previous = `${installedDir}.onceki`;
+  if (fs.existsSync(previous)) fs.rmSync(previous, { recursive: true, force: true });
+}
+
+export function revertHeldUpgrade(installedDir) {
+  const previous = `${installedDir}.onceki`;
+  if (!fs.existsSync(previous)) throw new Error("Önceki sürüm bulunamadı.");
+  const broken = `${installedDir}.bozuk`;
+  if (fs.existsSync(broken)) fs.rmSync(broken, { recursive: true, force: true });
+  if (fs.existsSync(installedDir)) fs.renameSync(installedDir, broken);
+  try {
+    fs.renameSync(previous, installedDir);
+  } catch (error) {
+    if (fs.existsSync(broken) && !fs.existsSync(installedDir)) fs.renameSync(broken, installedDir);
+    throw error;
+  }
+  if (fs.existsSync(broken)) fs.rmSync(broken, { recursive: true, force: true });
+}
+
+export async function upgradeProgram({ installedDir, packageDir, dataFile, backupDir, stop, failAt, holdPrevious = false }) {
   const installed = readAppVersion(installedDir);
   const incoming = readAppVersion(packageDir);
   const decision = upgradeAllowed(installed, incoming);
@@ -93,8 +113,8 @@ export async function upgradeProgram({ installedDir, packageDir, dataFile, backu
     if (failAt === "kopya") throw new Error("Güncelleme yarıda kaldı.");
     copyTree(packageDir, installedDir);
     if (readAppVersion(installedDir) !== incoming) throw new Error("Sürüm dosyası yazılamadı.");
-    fs.rmSync(previous, { recursive: true, force: true });
-    return { version: incoming, backupFile };
+    if (!holdPrevious) fs.rmSync(previous, { recursive: true, force: true });
+    return { version: incoming, backupFile, previous: holdPrevious ? previous : "" };
   } catch (error) {
     if (fs.existsSync(installedDir)) fs.rmSync(installedDir, { recursive: true, force: true });
     if (fs.existsSync(previous)) fs.renameSync(previous, installedDir);

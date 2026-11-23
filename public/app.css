@@ -275,7 +275,7 @@ main { flex: 1; min-width: 0; padding: 24px 28px 78px; }
 .result small, .picker-item small, .muted { color: var(--muted); }
 
 .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-.cards.report-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.cards.report-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .dcard.on { box-shadow: inset 0 0 0 2px var(--accent); }
 #print-host { display: none; }
 .dcard {

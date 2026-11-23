@@ -63,8 +63,21 @@ foreach ($dll in @($webCore, $webForms, $webLoader)) {
 }
 & $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'Veresiye.exe')" (Join-Path $Root "masaustu\VeresiyeMasaustu.cs")
 if ($LASTEXITCODE -ne 0) { throw "Masaustu programi derlenemedi." }
-& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
+& $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.FileSystem.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
 if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
+
+$guncellemeZip = Join-Path $Final "veresiye-guncelleme-$appVersion.zip"
+$guncellemeOzet = "$guncellemeZip.sha256"
+if ((Test-Path $guncellemeZip) -or (Test-Path $guncellemeOzet)) { throw "Guncelleme paketi zaten var, uzerine yazilmadi: $guncellemeZip" }
+New-Item -ItemType Directory -Force -Path (Join-Path $Stage "guncelleme") | Out-Null
+& tar -a -c -f $guncellemeZip -C $Stage .
+if ($LASTEXITCODE -ne 0) { throw "Guncelleme paketi olusturulamadi." }
+$ozet = (Get-FileHash $guncellemeZip -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path $guncellemeOzet -Value "$ozet  $(Split-Path $guncellemeZip -Leaf)" -Encoding ascii
+$manifest = @{ surum = $appVersion; paket = (Split-Path $guncellemeZip -Leaf); sha256 = $ozet } | ConvertTo-Json -Compress
+Set-Content -Path (Join-Path $Stage "guncelleme\manifest.json") -Value $manifest -Encoding ascii
+Copy-Item $guncellemeZip (Join-Path $Stage "guncelleme")
+Copy-Item $guncellemeOzet (Join-Path $Stage "guncelleme")
 
 $lisansBelgesi = Get-ChildItem $Stage -Recurse -File -Filter "*.lic.json" -ErrorAction SilentlyContinue
 if ($lisansBelgesi) { throw "Paket lisans belgesi iceriyor: $($lisansBelgesi.FullName -join ', ')" }

@@ -21,7 +21,8 @@ import {
   normalizeEmail,
   resolveSmtpTarget,
 } from "./mail.js";
-import { appendLog, removeDatabaseSidecars, resolveLocations } from "./paths.js";
+import { anaMakineyiKontrolEt, guncellemeAcik, guncellemeGunlugu, kilitSil, kilitVar, sonucOku, yayinManifesti, yayinPaketi, yerelAgIstegi } from "./guncelleme.js";
+import { appendLog, programDataRoot, removeDatabaseSidecars, resolveLocations } from "./paths.js";
 import { aktivasyonGetir, basvuruGonder, bekleyenBasvuruyuGonder, bekleyenKaldirmayiGonder, girisSifirlamasiniBirak, girisSifirlamasiniGetir, lisansBelgesiYenile, lisansDosyalariniTemizle, lisansKlasoru, lisansOzeti, LisansBaskaBilgisayar, LisansKaldirildi } from "./lisans.js";
 import { APP_VERSION, SCHEMA_VERSION } from "./version.js";
 import {
@@ -776,6 +777,45 @@ function lanUrls() {
   return urls;
 }
 
+function takvimGunu(deger) {
+  const yazi = String(deger || "");
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(yazi)) return yazi.slice(0, 10);
+  const an = Date.parse(yazi);
+  if (Number.isNaN(an)) return /^\d{4}-\d{2}-\d{2}/.test(yazi) ? yazi.slice(0, 10) : "";
+  return istanbulToday(new Date(an));
+}
+
+function aralikta(gun, from, to) {
+  if (!from && !to) return true;
+  if (!gun) return false;
+  if (from && gun < from) return false;
+  if (to && gun > to) return false;
+  return true;
+}
+
+function hatirlatmaRaporu(from, to) {
+  const canli = hatirlatmaKartlari(dbx.listHatirlatmaYazismalari(db)).filter((row) => {
+    const eylem = (row.olaylar || []).some((olay) => aralikta(takvimGunu(olay.at), from, to));
+    return aralikta(String(row.remindAt || "").slice(0, 10), from, to)
+      || aralikta(takvimGunu(row.createdAt), from, to)
+      || eylem;
+  });
+  const silinen = dbx.listSilinenHatirlatmalar(db)
+    .filter((row) => aralikta(takvimGunu(row.at), from, to))
+    .map((row) => ({
+      id: `sil-${row.id}`,
+      note: row.detail || "",
+      remindAt: "",
+      silinme: row.at,
+      silindi: true,
+      createdAt: row.at,
+      author: row.user_name || "",
+      hedefler: [{ machine: row.machine || "", kisi: "" }],
+      olaylar: [{ machine: row.machine, userName: row.user_name, action: "sil", at: row.at }],
+    }));
+  return [...silinen, ...canli];
+}
+
 function rangeFrom(url) {
   const scope = url.searchParams.get("scope") || "today";
   const today = istanbulToday();
@@ -844,12 +884,14 @@ function transferPending() {
 let bulutYenileme = 0;
 let girisYenilendi = "";
 
-function bulutuYokla() {
+async function bulutuYokla() {
   const simdi = Date.now();
-  if (simdi - bulutYenileme < 15 * 60 * 1000) return;
+  if (simdi - bulutYenileme < 30 * 1000) return;
   bulutYenileme = simdi;
-  lisansBelgesiYenile().catch(() => {});
-  bekleyenBasvuruyuGonder().catch(() => {});
+  await Promise.all([
+    lisansBelgesiYenile().catch(() => {}),
+    bekleyenBasvuruyuGonder().catch(() => {}),
+  ]);
 }
 
 let girisYoklandi = 0;
@@ -909,7 +951,7 @@ function kurulumYedekKayitlari() {
 }
 
 async function statusBody(req) {
-  bulutuYokla();
+  await bulutuYokla();
   await girisKapisiniYokla().catch(() => {});
   const yenilenenGiris = girisYenilendi;
   girisYenilendi = "";
@@ -961,6 +1003,11 @@ const routes = [
   }],
   ["POST", "/api/transfer-choice", async (req) => chooseTransfer(req)],
   ["POST", "/api/kurulum-veri", async (req) => chooseKurulumVeri(req)],
+  ["GET", "/api/guncelleme", () => {
+    const manifest = yayinManifesti(ROOT);
+    if (!manifest) return { hazir: false, surum: APP_VERSION, sha256: "" };
+    return { hazir: true, surum: manifest.surum, sha256: manifest.sha256, paket: "/api/guncelleme/paket" };
+  }],
   ["GET", "/api/discover", (req) => {
     const nonce = new URL(req.url, "http://127.0.0.1").searchParams.get("n") || "";
     if (!/^[A-Za-z0-9]{8,40}$/.test(nonce)) throw new HttpError(400, "Keşif isteği geçersiz.");
@@ -1548,7 +1595,7 @@ const routes = [
       at: row.pasif_at,
       byName: row.pasif_by_name,
       balance: row.balance,
-    }));
+    })).filter((row) => aralikta(takvimGunu(row.at), from, to));
     return report;
   }],
   ["GET", "/api/ledger", (req) => {
@@ -1580,7 +1627,7 @@ const routes = [
         at: row.pasif_at,
         byName: row.pasif_by_name,
       })) : [],
-      hatirlatmalar: anaMakina(session) ? hatirlatmaKartlari(dbx.listHatirlatmaYazismalari(db)) : [],
+      hatirlatmalar: anaMakina(session) ? hatirlatmaRaporu(from, to) : [],
     };
   }],
   ["GET", "/api/audit", (req) => {
@@ -1678,6 +1725,14 @@ const routes = [
     const body = await readBody(req);
     const current = dbx.getTaskReminder(db, Number(body.id), session.id);
     if (!current) throw new HttpError(404, "Hatırlatma bulunamadı.");
+    dbx.logTaskOlay(db, {
+      reminderId: current.id,
+      machine: session.machine,
+      userName: session.display_name || session.username || "",
+      action: "sil",
+      at: nowIso(),
+      detail: current.note || "",
+    });
     dbx.deleteTaskReminder(db, current.id, session.id);
     return { ok: true };
   }],
@@ -2559,16 +2614,43 @@ function matchRoute(method, url) {
   return null;
 }
 
+function guncellemePaketiniYaz(req, res) {
+  if (!yerelAgIstegi(req.socket?.remoteAddress)) {
+    send(res, 403, { error: "Güncelleme paketi yalnız yerel ağdan alınır." });
+    return;
+  }
+  const manifest = yayinManifesti(ROOT);
+  const file = yayinPaketi(ROOT, manifest);
+  if (!manifest || !file) {
+    send(res, 404, { error: "Güncelleme paketi hazır değil." });
+    return;
+  }
+  res.writeHead(200, {
+    "content-type": "application/zip",
+    "content-length": fs.statSync(file).size,
+    "cache-control": "no-store",
+  });
+  fs.createReadStream(file).pipe(res);
+}
+
 async function handleApi(req, res) {
   if (maintenance) {
     send(res, 503, { error: "Geri yükleme sürüyor. Yeni kayıt alınmıyor." });
     return;
   }
+  const url = new URL(req.url, "http://local");
+  if (req.method === "GET" && url.pathname === "/api/guncelleme/paket") {
+    guncellemePaketiniYaz(req, res);
+    return;
+  }
+  if (kilitVar() && req.method !== "GET" && req.method !== "HEAD") {
+    send(res, 503, { error: "Güncelleme sürüyor. Yeni kayıt alınmıyor." });
+    return;
+  }
   activeApi += 1;
   try {
-    const url = new URL(req.url, "http://local");
     if (transferPending()) {
-      const allowed = (req.method === "GET" && url.pathname === "/api/status")
+      const allowed = (req.method === "GET" && (url.pathname === "/api/status" || url.pathname === "/api/guncelleme"))
         || (req.method === "POST" && (url.pathname === "/api/transfer-choice" || url.pathname === "/api/kurulum-veri" || url.pathname === "/api/logout"));
       if (!allowed) {
         send(res, 409, { error: "Önce kayıt aktarımı seçilmeli." });
@@ -2737,6 +2819,28 @@ if (startedDirectly) {
     bekleyenKaldirmayiGonder().catch(() => {});
     logLine("Veresiye hazır.");
     logLine(`Sürüm: ${APP_VERSION}`);
+    const guncellemeSonucu = sonucOku();
+    if (guncellemeSonucu) logLine(`Güncelleme sonucu: ${guncellemeSonucu.durum || ""} ${guncellemeSonucu.surum || ""}`.trim());
+    kilitSil();
+    if (guncellemeAcik({ kok: ROOT })) {
+      const gunluk = LOG_DIR || path.join(programDataRoot(), "Loglar");
+      setTimeout(() => {
+        anaMakineyiKontrolEt({
+          mevcut: APP_VERSION,
+          kok: ROOT,
+          veriDosyasi: DATA,
+          yedekKlasoru: BACKUP_DIR,
+          gunluk,
+          port: PORT,
+          hizmet: true,
+          aktifIslem: () => activeApi,
+          log: (message) => {
+            logLine(`Güncelleme: ${message}`);
+            guncellemeGunlugu(gunluk, message);
+          },
+        }).catch((error) => logLine(`Güncelleme: ${error.message}`));
+      }, 400);
+    }
     try {
       const ozet = lisansOzeti();
       logLine(`Lisans klasörü: ${ozet.klasor}`);

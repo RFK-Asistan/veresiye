@@ -19,6 +19,7 @@ import {
   istanbulTarihi,
   kalanGun,
   lisansDosyalariniTemizle,
+  lisansBelgesiYenile,
   lisansKlasoru,
   lisansOzeti,
   lisansZorunlu,
@@ -161,6 +162,20 @@ test("durum listesi eski aktif belgeyi düşürür, liste yokken belge kendi tar
   assert.equal(sonuc.gecerli, true);
   assert.equal(sonuc.kullanilabilir, false);
   assert.match(sonuc.neden, /güncel değil/);
+});
+
+test("bulut belgesi yenilenirken isim hatası fırlatmaz", async () => {
+  const klasor = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-lisans-"));
+  fs.writeFileSync(path.join(klasor, "belge.lic.json"), JSON.stringify({
+    icerik: { lisans_no: "FEHF-22G4-5BK5-5PGS", sira: 1, durum: "aktif" },
+    imza: "x",
+  }));
+  const sonuc = await lisansBelgesiYenile({
+    env: { VERESIYE_LISANS_DIR: klasor, VERESIYE_LISANS_URL: "https://lisans.invalid" },
+    fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+  });
+  assert.equal(sonuc.cevrimdisi, true);
+  fs.rmSync(klasor, { recursive: true, force: true });
 });
 
 test("lisans klasörü veritabanından ayrıdır", () => {

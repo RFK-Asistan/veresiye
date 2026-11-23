@@ -662,7 +662,7 @@ export async function lisansBelgesiYenile(secenek = {}) {
     return { yenilendi: false };
   }
   const numara = mevcut?.icerik?.lisans_no;
-  if (!BULUT_NUMARA.test(numara || "")) return { yenilendi: false };
+  if (!BULUT_NUMARASI.test(numara || "")) return { yenilendi: false };
   let uzak;
   try {
     uzak = await buluttanBelge(numara, secenek);

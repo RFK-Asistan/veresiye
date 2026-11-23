@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
@@ -126,7 +128,7 @@ class Finder
         return result;
     }
 
-    static string TerminalVersion(Options options)
+    public static string TerminalVersion(Options options)
     {
         if (options.Surum != "") return options.Surum;
         string dir = Path.GetDirectoryName(Application.ExecutablePath);
@@ -312,6 +314,78 @@ class Finder
     {
         Process.Start("http://" + found.Address + ":" + found.Port + "/?acilis=1");
     }
+
+    public static int Kiyas(string left, string right)
+    {
+        string[] a = (left ?? "0").Split('.');
+        string[] b = (right ?? "0").Split('.');
+        int length = Math.Max(a.Length, b.Length);
+        for (int i = 0; i < length; i++)
+        {
+            int first = i < a.Length ? Sayi(a[i]) : 0;
+            int second = i < b.Length ? Sayi(b[i]) : 0;
+            if (first != second) return first > second ? 1 : -1;
+        }
+        return 0;
+    }
+
+    static int Sayi(string value)
+    {
+        int number;
+        return int.TryParse(value, out number) ? number : 0;
+    }
+
+    public static string Guncelle(Found found, string yerel)
+    {
+        if (found == null || Kiyas(found.Version, yerel) <= 0) return "";
+        string kok = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Veresiye", "Guncelleme");
+        Directory.CreateDirectory(kok);
+        string bilgi;
+        try { bilgi = HttpGet("http://" + found.Address + ":" + found.Port + "/api/guncelleme"); }
+        catch { return ""; }
+        if (TextField(bilgi, "hazir") != "true" && !bilgi.Contains("\"hazir\":true")) return "";
+        string surum = TextField(bilgi, "surum");
+        string ozet = TextField(bilgi, "sha256").ToLowerInvariant();
+        if (Kiyas(surum, yerel) <= 0 || ozet.Length != 64) return "";
+        string zip = Path.Combine(kok, "paket.zip");
+        try
+        {
+            using (WebClient client = new WebClient())
+            {
+                client.Proxy = new WebProxy();
+                client.DownloadFile("http://" + found.Address + ":" + found.Port + "/api/guncelleme/paket", zip);
+            }
+            using (FileStream stream = File.OpenRead(zip))
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(stream);
+                string hex = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                if (hex != ozet)
+                {
+                    File.Delete(zip);
+                    return "";
+                }
+            }
+            string stage = Path.Combine(kok, "cikan");
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            ZipFile.ExtractToDirectory(zip, stage);
+            string app = Directory.GetParent(Path.GetDirectoryName(Application.ExecutablePath)).FullName;
+            string cmd = Path.Combine(kok, "uygula.cmd");
+            string gunluk = Path.Combine(kok, "terminal.log");
+            File.WriteAllText(cmd, "@echo off\r\nping -n 3 127.0.0.1 >nul\r\ncopy /Y \"" + Path.Combine(stage, "surum.txt") + "\" \"" + Path.Combine(app, "surum.txt") + "\" >> \"" + gunluk + "\" 2>&1\r\nxcopy /E /Y /I \"" + Path.Combine(stage, "terminal") + "\" \"" + Path.Combine(app, "terminal") + "\" >> \"" + gunluk + "\" 2>&1\r\nif exist \"" + Path.Combine(stage, "assets", "veresiye.ico") + "\" copy /Y \"" + Path.Combine(stage, "assets", "veresiye.ico") + "\" \"" + Path.Combine(app, "assets", "veresiye.ico") + "\" >> \"" + gunluk + "\" 2>&1\r\nstart \"\" \"" + Path.Combine(app, "terminal", "VeresiyeTerminal.exe") + "\"\r\n");
+            ProcessStartInfo info = new ProcessStartInfo();
+            info.FileName = "cmd.exe";
+            info.Arguments = "/c \"" + cmd + "\"";
+            info.CreateNoWindow = true;
+            info.UseShellExecute = false;
+            Process.Start(info);
+            return "yeniden";
+        }
+        catch
+        {
+            return "";
+        }
+    }
 }
 
 class MainForm : Form
@@ -424,6 +498,12 @@ class MainForm : Form
         retry.Stop();
         try
         {
+            string guncelleme = Finder.Guncelle(found, Finder.TerminalVersion(new Options()));
+            if (guncelleme == "yeniden")
+            {
+                Application.Exit();
+                return;
+            }
             if (web == null)
             {
                 web = new WebView2();

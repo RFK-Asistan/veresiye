@@ -386,7 +386,7 @@ function renderShell() {
         <hr class="rule">
         ${owner ? nav("onay", "✓", "Onaylar", true) : ""}
         ${owner ? nav("islem", "📋", "İşlemler", "geriye-badge") : ""}
-        ${nav("ayar", "⚙️", "Ayarlar")}
+        ${state.me.ownerDesk ? nav("ayar", "⚙️", "Ayarlar") : ""}
         <div class="who"><strong>${esc(state.me.displayName)}</strong>${esc(state.me.machine)}</div>
         <button class="navbtn tiny" data-act="change-password" type="button">Şifre değiştir</button>
         <button class="navbtn" data-act="logout" type="button">↩ Çıkış</button>
@@ -899,21 +899,51 @@ function choice(mode, label) {
   return `<button type="button" class="choice ${state.payMode === mode ? "active" : ""}" data-act="pay-mode" data-mode="${mode}">${label}</button>`;
 }
 
+function raporKapsami(auditOnly) {
+  return auditOnly ? (state.islemScope || "today") : state.scope;
+}
+
+function raporTarihleri(auditOnly) {
+  return auditOnly
+    ? [state.islemFrom || "", state.islemTo || ""]
+    : [state.from || "", state.to || ""];
+}
+
 async function reportView(auditOnly) {
-  const params = new URLSearchParams({ scope: state.scope });
-  if (state.scope === "custom") {
-    params.set("from", state.from || istanbulToday());
-    params.set("to", state.to || istanbulToday());
+  const bugun = istanbulToday();
+  const scope = raporKapsami(auditOnly);
+  const [from, to] = raporTarihleri(auditOnly);
+  const tarihHatasi = scope === "custom" && from && to && from > to;
+  const tarihEksik = scope === "custom" && (!from || !to);
+  let data = { movements: [], customers: [], pasifler: [], geriye: [], hatirlatmalar: [], totals: {} };
+  let auditRows = auditOnly ? [] : null;
+  let yuklemeHatasi = "";
+  if (!tarihHatasi && !tarihEksik) {
+    try {
+      const params = new URLSearchParams({ scope });
+      if (scope === "custom") {
+        params.set("from", from);
+        params.set("to", to);
+      }
+      const path = auditOnly ? `/api/ledger?${params}` : `/api/report?${params}`;
+      data = await api(path);
+      if (auditOnly) auditRows = (await api(`/api/audit?${params}`)).rows;
+    } catch (error) {
+      yuklemeHatasi = error.message;
+    }
   }
-  const path = auditOnly ? `/api/ledger?${params}` : `/api/report?${params}`;
-  const data = await api(path);
-  const auditRows = auditOnly ? (await api(`/api/audit?${params}`)).rows : null;
-  const scopes = [["today", "Bugün"], ["month", "Bu ay"], ["all", "Tüm zamanlar"], ["custom", "Tarih aralığı"]];
+  const scopes = auditOnly
+    ? [["today", "Bugün"], ["custom", "Tarih aralığı"]]
+    : [["today", "Bugün"], ["month", "Bu ay"], ["all", "Tüm zamanlar"], ["custom", "Tarih aralığı"]];
+  const uyari = tarihHatasi
+    ? "Başlangıç tarihi bitişten sonra olamaz. Tarihleri düzeltip yeniden gösterin."
+    : (yuklemeHatasi || (tarihEksik ? "Başlangıç ve bitiş tarihini seçin." : ""));
   return `
     <div class="page-head"><h2>${auditOnly ? "İşlemler" : "Günsonu"}</h2></div>
-    <div class="choices">${scopes.map(([id, label]) => `<button type="button" class="choice ${state.scope === id ? "active" : ""}" data-act="scope" data-scope="${id}">${label}</button>`).join("")}</div>
-    ${state.scope === "custom" ? `<div class="toolbar"><label><span>Başlangıç</span><input id="from" type="date" value="${esc(state.from || istanbulToday())}"></label><label><span>Bitiş</span><input id="to" type="date" value="${esc(state.to || istanbulToday())}"></label><button class="btn" type="button" data-act="apply-scope">Göster</button></div>` : ""}
-    ${auditOnly ? ledgerBody(data, auditRows) : gunsonuBody(data)}`;
+    <div class="choices">${scopes.map(([id, label]) => `<button type="button" class="choice ${scope === id ? "active" : ""}" data-act="scope" data-scope="${id}">${label}</button>`).join("")}</div>
+    ${scope === "custom" ? `<div class="toolbar"><label><span>Başlangıç</span><input id="from" type="date" value="${esc(from || bugun)}"></label><label><span>Bitiş</span><input id="to" type="date" value="${esc(to || bugun)}"></label><button class="btn" type="button" data-act="apply-scope">Göster</button><button class="btn" type="button" data-act="scope" data-scope="today">Geri</button></div>` : ""}
+    ${uyari ? `<p class="error">${esc(uyari)}</p>` : ""}
+    ${uyari ? "" : (auditOnly ? ledgerBody(data, auditRows) : gunsonuBody(data))}`;
 }
 
 const REPORT_KINDS = [
@@ -926,9 +956,12 @@ const REPORT_KINDS = [
 
 function reportRangeLabel() {
   const today = istanbulToday();
-  if (state.scope === "all") return "Tüm zamanlar";
-  if (state.scope === "month") return `${formatYmd(monthStart(today))} – ${formatYmd(today)}`;
-  if (state.scope === "custom") return `${formatYmd(state.from || today)} – ${formatYmd(state.to || today)}`;
+  const auditOnly = state.view === "islem";
+  const scope = raporKapsami(auditOnly);
+  const [from, to] = raporTarihleri(auditOnly);
+  if (scope === "all") return "Tüm zamanlar";
+  if (scope === "month") return `${formatYmd(monthStart(today))} – ${formatYmd(today)}`;
+  if (scope === "custom") return `${formatYmd(from || today)} – ${formatYmd(to || today)}`;
   return formatYmd(today);
 }
 
@@ -943,6 +976,12 @@ function sumRows(rows) {
 function periodEffect(rows) {
   const amount = (kind) => sumRows(rowsOf(rows, kind));
   return amount("veresiye") + amount("iade") - amount("tahsilat") - amount("iskonto") - amount("yuvarlama");
+}
+
+function pasifKarti(rows) {
+  const toplam = rows.reduce((sum, row) => sum + Number(row.balance || 0), 0);
+  const on = state.reportKind === "pasif" ? " on" : "";
+  return `<button class="dcard${on}" type="button" data-act="report-kind" data-kind="pasif" style="border-left-color:#8b949e"><div class="k">Pasife alınanlar</div><div class="v" style="color:#8b949e">${rows.length}</div><div class="k">${esc(money(toplam))} TL</div></button>`;
 }
 
 function reportCard(id, label, color, rows) {
@@ -1023,19 +1062,19 @@ function hatirlatmaTablosu(rows) {
   state.hatirlatmaKayitlari = rows;
   if (!rows.length) return `<p class="muted">Hatırlatma yok.</p>`;
   return `<table><thead><tr><th>Metin</th><th>Yazan</th><th>Gönderilen</th><th>Zaman</th></tr></thead><tbody>
-    ${rows.map((row) => `<tr class="hatirlatma-satir" data-act="hatirlatma-oku" data-id="${row.id}"><td class="hatirlatma-kisa">${esc(row.note || "")}</td><td>${esc(row.author || "")}</td><td>${esc(hatirlatmaHedefYazi(row))}</td><td>${esc(formatStamp(row.remindAt))}</td></tr>`).join("")}
+    ${rows.map((row) => `<tr class="hatirlatma-satir" data-act="hatirlatma-oku" data-id="${row.id}"><td class="hatirlatma-kisa">${row.silindi ? `<strong>Silindi.</strong> ` : ""}${esc(row.note || "")}</td><td>${esc(row.author || "")}</td><td>${esc(hatirlatmaHedefYazi(row))}</td><td>${esc(formatStamp(row.remindAt || row.silinme))}</td></tr>`).join("")}
   </tbody></table>`;
 }
 
 function hatirlatmaBolumu(rows) {
   if (!state.me?.ownerDesk) return "";
-  return `<h3>Hatırlatma geçmişi</h3><p class="muted">Satıra tıklayınca metnin tamamı açılır.</p>${hatirlatmaTablosu(rows)}`;
+  return `<h3>Hatırlatmalar</h3><p class="muted">Bu aralıktaki hatırlatmalar ve silinenler. Satıra tıklayınca metnin tamamı açılır.</p>${hatirlatmaTablosu(rows)}`;
 }
 
 function openHatirlatmaDetay(id) {
-  const row = (state.hatirlatmaKayitlari || []).find((item) => Number(item.id) === Number(id));
+  const row = (state.hatirlatmaKayitlari || []).find((item) => String(item.id) === String(id));
   if (!row) return;
-  const ad = { sessiz: "Sessize alındı", ertele: "Ertelendi", kapat: "Şifreyle kapatıldı" };
+  const ad = { sessiz: "Sessize alındı", ertele: "Ertelendi", kapat: "Şifreyle kapatıldı", sil: "Silindi" };
   state.modal = "hatirlatma-detay";
   openModal(`
     <h3>Hatırlatma</h3>
@@ -1083,11 +1122,12 @@ function gunsonuBody(data) {
   return `
     <div class="cards report-cards screen-only">
       ${REPORT_KINDS.map(([id, label, color]) => reportCard(id, label, color, rows)).join("")}
+      ${pasifKarti(data.pasifler || [])}
     </div>
     <div class="statement-sheet day-sheet">
       <h2>Gün Sonu</h2>
       <p>${esc(reportRangeLabel())}</p>
-      ${kinds.map(([id, label]) => categoryBlock(id, label, rows)).join("")}
+      ${state.reportKind === "pasif" ? pasifRaporu(data.pasifler || []) : kinds.map(([id, label]) => categoryBlock(id, label, rows)).join("")}
       ${state.reportKind ? "" : pasifRaporu(data.pasifler || [])}
       ${state.reportKind ? "" : summary}
     </div>
@@ -1925,6 +1965,7 @@ function openStatement() {
       <label><span>Başlangıç</span><input id="statement-from" data-draft="ignore" type="date" value="${preset.from}"></label>
       <label><span>Bitiş</span><input id="statement-to" data-draft="ignore" type="date" value="${preset.to}"></label>
       <button class="btn slim" type="button" data-act="load-statement">Göster</button>
+      <button class="btn slim" type="button" data-act="statement-reset">Geri</button>
     </div>
     <div class="toolbar screen-only" id="statement-actions" hidden>
       <button class="btn slim" type="button" data-act="save-statement-pdf">PDF Kaydet</button>
@@ -2304,6 +2345,14 @@ function watchLink() {
     try {
       const response = await fetch("/api/status", { cache: "no-store" });
       if (!response.ok) throw new Error("yok");
+      const durum = await response.json().catch(() => null);
+      if (durum?.lisans && state.lisans?.kullanilabilir && !durum.lisans.kullanilabilir && durum.lisans.zorunlu) {
+        state.lisans = durum.lisans;
+        sessionStorage.removeItem("lisans-ertele");
+        renderAktivasyon();
+        return;
+      }
+      if (durum?.lisans) state.lisans = durum.lisans;
       if (!state.online) {
         setLink(true);
         if (!state.me) await boot();
@@ -2569,12 +2618,29 @@ document.addEventListener("click", async (event) => {
         await showView("onay");
       });
     } else if (act === "scope") {
-      state.scope = target.dataset.scope;
+      if (state.view === "islem") state.islemScope = target.dataset.scope;
+      else state.scope = target.dataset.scope;
       await showView(state.view);
     } else if (act === "apply-scope") {
-      state.from = $("#from").value;
-      state.to = $("#to").value;
+      const from = $("#from").value;
+      const to = $("#to").value;
+      if (state.view === "islem") {
+        state.islemScope = "custom";
+        state.islemFrom = from;
+        state.islemTo = to;
+      } else {
+        state.scope = "custom";
+        state.from = from;
+        state.to = to;
+      }
       await showView(state.view);
+    } else if (act === "statement-reset") {
+      const preset = statementPreset(istanbulToday());
+      const from = $("#statement-from");
+      const to = $("#statement-to");
+      if (from) from.value = preset.from;
+      if (to) to.value = preset.to;
+      await loadStatement();
     }
     else if (act === "filter-card") await filterCard();
     else if (act === "backup-now") {

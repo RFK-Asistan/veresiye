@@ -5,7 +5,7 @@
   #error OutDir tanimli degil
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.1.9"
+  #define AppVersion "1.2.0"
 #endif
 #ifndef SetupName
   #define SetupName "Veresiye-{#AppVersion}-Setup"
@@ -65,6 +65,7 @@ Source: "{#Stage}\terminal\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}
 Source: "{#Stage}\terminal\WebView2Loader.dll"; DestDir: "{app}\terminal"; Flags: ignoreversion; Components: terminal
 Source: "{#Stage}\terminal\VeresiyeTerminal.exe"; DestDir: "{app}\terminal"; Flags: ignoreversion; Components: terminal
 Source: "{#Stage}\surum.txt"; DestDir: "{app}"; Flags: ignoreversion; Components: ana or terminal
+Source: "{#Stage}\guncelleme\*"; DestDir: "{app}\guncelleme"; Flags: ignoreversion recursesubdirs; Components: ana
 Source: "{#Stage}\assets\veresiye.ico"; DestDir: "{app}\assets"; Flags: ignoreversion; Components: ana or terminal
 
 [Icons]
@@ -439,11 +440,24 @@ begin
     Result := 'Masaüstü kısayolu yenilenemedi.';
 end;
 
+procedure TerminalYazmaIzni;
+var
+  ResultCode: Integer;
+begin
+  Exec('icacls.exe', ExpandConstant('"{app}" /grant *S-1-5-32-545:(OI)(CI)M /T /C'), '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Failure: String;
 begin
-  if (CurStep <> ssPostInstall) or (not ShouldInstallService) then Exit;
+  if CurStep <> ssPostInstall then Exit;
+  if IsTerminal and (not Isolated) then
+  begin
+    TerminalYazmaIzni;
+    Exit;
+  end;
+  if not ShouldInstallService then Exit;
   Failure := BackupBeforeStart;
   if Failure <> '' then
   begin
