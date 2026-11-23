@@ -19,6 +19,7 @@ import {
   istanbulTarihi,
   kalanGun,
   lisansDosyalariniTemizle,
+  aktivasyonGetir,
   lisansBelgesiYenile,
   lisansKlasoru,
   lisansOzeti,
@@ -176,6 +177,35 @@ test("bulut belgesi yenilenirken isim hatası fırlatmaz", async () => {
   });
   assert.equal(sonuc.cevrimdisi, true);
   fs.rmSync(klasor, { recursive: true, force: true });
+});
+
+test("yavaş lisans sunucusu bir kez daha denenir", async () => {
+  let cagri = 0;
+  const bas = Date.now();
+  const sonuc = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", {
+    zamanAsimiMs: 40,
+    fetch: (_adres, istek) => new Promise((_resolve, reject) => {
+      cagri += 1;
+      const bitir = () => reject(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+      if (istek.signal.aborted) bitir();
+      else istek.signal.addEventListener("abort", bitir, { once: true });
+    }),
+  });
+  assert.equal(cagri, 2);
+  assert.match(sonuc.hata, /süre doldu/);
+  assert.ok(Date.now() - bas < 3000);
+});
+
+test("lisans sunucusunun hata kodu ekrana yazılır", async () => {
+  let cagri = 0;
+  const sonuc = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", {
+    fetch: async () => {
+      cagri += 1;
+      return { ok: false, status: 503, json: async () => ({}) };
+    },
+  });
+  assert.equal(cagri, 2);
+  assert.match(sonuc.hata, /HTTP 503/);
 });
 
 test("lisans klasörü veritabanından ayrıdır", () => {

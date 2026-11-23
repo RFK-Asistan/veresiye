@@ -607,16 +607,33 @@ export async function girisSifirlamasiniBirak(numara, secenek = {}) {
   finally { clearTimeout(zaman); }
 }
 
-export async function buluttanBelge(numara, secenek = {}) {
+const BULUT_BEKLEME_MS = 12000;
+
+function bulutBekleme(secenek) {
+  const deger = Number(secenek.zamanAsimiMs);
+  return Number.isFinite(deger) && deger > 0 ? deger : 2500;
+}
+
+function baglantiHatasi(error) {
+  const kod = error?.cause?.code || error?.code || "";
+  if (error?.name === "AbortError" || kod === "ABORT_ERR") {
+    return "Lisans sunucusu yanıt vermeden süre doldu. Bağlantı gelince yeniden deneyin.";
+  }
+  if (kod) return `Lisans sunucusuna ulaşılamadı (${kod}). Bağlantı gelince yeniden deneyin.`;
+  return "Lisans sunucusuna ulaşılamadı. Bağlantı gelince yeniden deneyin.";
+}
+
+async function bulutOku(numara, secenek) {
   const yazi = String(numara || "").trim();
   if (!BULUT_NUMARASI.test(yazi)) return null;
   const adres = secenek.adres ?? bulutAdresi(secenek.env || process.env);
   if (!adres) return null;
   const parmak = Object.hasOwn(secenek, "parmakIzi") ? secenek.parmakIzi : buBilgisayarParmakIzi();
   const kontrol = new AbortController();
-  const zaman = setTimeout(() => kontrol.abort(), secenek.zamanAsimiMs || 2500);
+  const zaman = setTimeout(() => kontrol.abort(), bulutBekleme(secenek));
+  let yanit;
   try {
-    const yanit = await (secenek.fetch || fetch)(adres, {
+    yanit = await (secenek.fetch || fetch)(adres, {
       method: "POST",
       headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
       body: JSON.stringify({
@@ -626,26 +643,39 @@ export async function buluttanBelge(numara, secenek = {}) {
       }),
       signal: kontrol.signal,
     });
-    if (yanit.status === 404) {
-      if (secenek.yenidenDene) return null;
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      return buluttanBelge(numara, { ...secenek, yenidenDene: true });
-    }
-    if (yanit.status === 410) {
-      const govde = await yanit.json().catch(() => ({}));
-      throw new LisansKaldirildi(govde?.hata || KALDIRILDI_MESAJI);
-    }
-    if (yanit.status === 409) {
-      const govde = await yanit.json().catch(() => ({}));
-      throw new LisansBaskaBilgisayar(govde?.hata || BASKA_BILGISAYAR_MESAJI);
-    }
-    if (!yanit.ok) throw new Error("Lisans sunucusuna ulaşılamadı.");
-    const zarf = await yanit.json();
-    if (!zarfGecerliMi(zarf) || zarf.icerik.lisans_no !== yazi) return null;
-    if (!belgeDogrula(zarf, secenek).gecerli) return null;
-    return zarf;
   } finally {
     clearTimeout(zaman);
+  }
+  if (yanit.status === 404) {
+    if (secenek.yenidenDene) return null;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    return bulutOku(numara, { ...secenek, yenidenDene: true });
+  }
+  if (yanit.status === 410) {
+    const govde = await yanit.json().catch(() => ({}));
+    throw new LisansKaldirildi(govde?.hata || KALDIRILDI_MESAJI);
+  }
+  if (yanit.status === 409) {
+    const govde = await yanit.json().catch(() => ({}));
+    throw new LisansBaskaBilgisayar(govde?.hata || BASKA_BILGISAYAR_MESAJI);
+  }
+  if (!yanit.ok) {
+    const hata = new Error("Lisans sunucusuna ulaşılamadı.");
+    hata.code = `HTTP ${yanit.status}`;
+    throw hata;
+  }
+  const zarf = await yanit.json();
+  if (!zarfGecerliMi(zarf) || zarf.icerik.lisans_no !== yazi) return null;
+  if (!belgeDogrula(zarf, secenek).gecerli) return null;
+  return zarf;
+}
+
+export async function buluttanBelge(numara, secenek = {}) {
+  try {
+    return await bulutOku(numara, secenek);
+  } catch (error) {
+    if (error instanceof LisansKaldirildi || error instanceof LisansBaskaBilgisayar || !secenek.baglantiYeniden || secenek.baglantiDenendi) throw error;
+    return buluttanBelge(numara, { ...secenek, baglantiDenendi: true });
   }
 }
 
@@ -839,16 +869,22 @@ export async function aktivasyonGetir(metin, secenek = {}) {
   const yazi = ham.startsWith("{") ? ham : ham.toUpperCase();
   if (!BULUT_NUMARASI.test(yazi)) return iptalMesaji(aktiveEt(yazi, secenek));
   let cevrimdisi = false;
+  let baglantiMesaji = "";
   try {
-    const uzak = await buluttanBelge(yazi, secenek);
+    const uzak = await buluttanBelge(yazi, {
+      ...secenek,
+      zamanAsimiMs: secenek.zamanAsimiMs || BULUT_BEKLEME_MS,
+      baglantiYeniden: true,
+    });
     if (uzak) return iptalMesaji(aktiveEt(JSON.stringify(uzak), secenek));
   } catch (error) {
     if (error instanceof LisansKaldirildi || error instanceof LisansBaskaBilgisayar) throw error;
     cevrimdisi = true;
+    baglantiMesaji = baglantiHatasi(error);
   }
   const yerel = aktiveEt(yazi, secenek);
   if (!yerel.tamam && yerel.hata === "Bu lisans numarası bulunamadı." && cevrimdisi) {
-    return { tamam: false, hata: "Lisans sunucusuna ulaşılamadı. Bağlantı gelince yeniden deneyin." };
+    return { tamam: false, hata: baglantiMesaji || "Lisans sunucusuna ulaşılamadı. Bağlantı gelince yeniden deneyin." };
   }
   return iptalMesaji(yerel);
 }

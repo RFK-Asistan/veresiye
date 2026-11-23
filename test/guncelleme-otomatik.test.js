@@ -77,6 +77,11 @@ test("kararlı sürüm seçilir, taslak ve aynı sürüm seçilmez", () => {
   const bozuk = release("1.3.0");
   bozuk.assets[0].digest = `sha256:${"b".repeat(64)}`;
   assert.equal(surumKarari("1.2.0", bozuk).durum, "butunluk-yok");
+  const github = release("1.3.0");
+  delete github.sha256;
+  delete github.assets[1].sha256;
+  assert.equal(surumKarari("1.2.0", github).durum, "yeni");
+  assert.equal(surumKarari("1.2.0", github).sha256, "a".repeat(64));
   assert.equal(ozetDosyasiOku(`${"ab".repeat(32)}  veresiye-guncelleme-1.3.0.zip\n`, "veresiye-guncelleme-1.3.0.zip"), "ab".repeat(32));
 });
 
@@ -253,5 +258,5 @@ test("güncelleme kaynağı lisans sırrı ve GitHub adresini terminale koymaz",
   assert.match(terminal, /\/api\/guncelleme/);
   assert.match(yayin, /Bu surumu GitHub'a yayinla/);
   assert.match(fs.readFileSync(path.resolve("kurulum", "veresiye.iss"), "utf8"), /guncelleme\\\*/);
-  assert.equal(APP_VERSION, "1.2.0");
+  assert.equal(APP_VERSION, "1.2.1");
 });

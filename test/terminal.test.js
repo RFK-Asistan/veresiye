@@ -302,7 +302,7 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(script.includes("portproxy"), false);
   assert.equal(script.includes("UninstallDelete"), false);
   assert.equal(/schtasks|runas|requireAdministrator/i.test(script), false);
-  assert.equal(APP_VERSION, "1.2.0");
+  assert.equal(APP_VERSION, "1.2.1");
 
   const terminal = fs.readFileSync(path.resolve("terminal", "VeresiyeTerminal.cs"), "utf8");
   assert.match(terminal, /return "1\.1\.8"/);
@@ -318,7 +318,7 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(packedServer.includes("function queueChange"), false);
   assert.match(packedBackup, /archiveExistingPrevious/);
   assert.match(packedBackup, /GeriYukleme/);
-  assert.match(packedVersion, /APP_VERSION = "1\.2\.0"/);
+  assert.match(packedVersion, /APP_VERSION = "1\.2\.1"/);
   assert.match(packedVersion, /SCHEMA_VERSION = 4/);
   const packedDiscover = fs.readFileSync(path.resolve("src", "discover.js"), "utf8");
   assert.match(packedDiscover, /VERESIYE1/);

@@ -74,8 +74,8 @@ export function surumKarari(mevcut, release) {
   if (!etiket || !paket) return { durum: "yok", neden: "paket-yok", surum: mevcut };
   if (compareVersions(etiket, mevcut) <= 0) return { durum: "yok", neden: "guncel", surum: mevcut };
   const ozetVarlik = assets.find((item) => item && item.name === `${paketAdi(etiket)}.sha256`);
-  const ozet = String(govde.sha256 || ozetVarlik?.sha256 || "").trim().toLowerCase();
   const parmak = String(paket.digest || "").toLowerCase().replace(/^sha256:/, "");
+  const ozet = String(govde.sha256 || ozetVarlik?.sha256 || parmak).trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(ozet)) return { durum: "butunluk-yok", neden: "ozet-yok", surum: mevcut };
   if (parmak && parmak !== ozet) return { durum: "butunluk-yok", neden: "ozet-uyusmadi", surum: mevcut };
   const adres = String(paket.browser_download_url || "");
