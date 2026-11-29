@@ -77,14 +77,15 @@ test("yedek içindeki firma adı birebir okunur ve dosya adına yazılır", () =
   const db = openDatabase(file);
   setSetting(db, "firma_adi", "Can Eczanesi");
   const ad = writeManualBackup(db, dir);
-  assert.match(ad, /--Can Eczanesi\.db$/);
+  assert.match(ad, /Can Eczanesi_\d{2}\.\d{2}\.\d{4}_\d{2}\.\d{2}_veresiye yedek_elle\.db$/);
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-  const yedek = uniqueBackupFile(path.join(dir, "Elle"), "veresiye-elle", new Date("2026-11-22T12:00:00Z"), "Ayhan Eczanesi");
+  const yedek = uniqueBackupFile(path.join(dir, "Elle"), "elle", new Date("2026-11-22T12:00:00Z"), "Ayhan Eczanesi");
   fs.copyFileSync(file, yedek.file);
   const kopya = new DatabaseSync(yedek.file);
   kopya.prepare("UPDATE settings SET value = ? WHERE key = 'firma_adi'").run("Ayhan Eczanesi");
   kopya.close();
   assert.equal(yedekIcindekiFirma(yedek.file), "Ayhan Eczanesi");
   assert.equal(yedekIcindekiFirma(path.join(dir, "Elle", ad)), "Can Eczanesi");
+  assert.match(yedek.name, /^Ayhan Eczanesi_22\.11\.2026_15\.00_veresiye yedek_elle\.db$/);
   db.close();
 });

@@ -83,7 +83,7 @@ test("sağlam yedek geri yüklenir, bozuk yedek ve yeni şema reddedilir", () =>
   const safetyFiles = fs.readdirSync(path.join(backupDir, "GeriYukleme"));
   assert.equal(safetyFiles.length >= 1, true);
   assert.equal(safetyFiles.some((name) => names(path.join(backupDir, "GeriYukleme", name)).includes("Guncel Deneme")), true);
-  assert.equal(fs.readdirSync(path.join(backupDir, "Guncelleme")).some((name) => name.startsWith("veresiye-sema-0-oncesi-")), true);
+  assert.equal(fs.readdirSync(path.join(backupDir, "Guncelleme")).some((name) => name.includes("_veresiye yedek_güncelleme")), true);
   assert.deepEqual(names(`${current}.onceki`), ["Guncel Deneme"]);
   assert.equal(inspectDatabaseFile(`${current}.onceki`).check, "ok");
 });
@@ -735,4 +735,54 @@ test("yalnız güvenlik kopyası varsa sunucu onu açmadan hizmet vermez", async
   assert.deepEqual(names(file), ["Yalniz Kopya"]);
   assert.match(fs.readFileSync(path.join(root, "kurtarma.log"), "utf8"), /veresiye-geri-yukleme-2026-11-14-150000\.db/);
   assert.match(fs.readFileSync(path.join(root, "kurtarma.log"), "utf8"), /sonuc=basarili/);
+});
+
+test("eski yedek ve başka firmanın yedeği kimlik sorulmadan açılır", async () => {
+  const server = startServer(8794);
+  try {
+    await server.ready;
+    const setup = await call(8794, "/api/setup", {
+      method: "POST",
+      body: { displayName: "Eczaci", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com" },
+    });
+    assert.equal(setup.status, 200);
+    const cookie = setup.cookie;
+    const live = new DatabaseSync(path.join(server.root, "veresiye.db"));
+    live.exec("PRAGMA busy_timeout = 5000");
+    live.prepare("INSERT INTO settings (key, value) VALUES ('firma_adi', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run("Doğan Eczanesi");
+    live.close();
+    const added = await call(8794, "/api/customers", {
+      method: "POST",
+      cookie,
+      body: { name: "Eski Hasta", phone: "5321110001", note: "" },
+    });
+    assert.equal(added.status, 200);
+    const backup = await call(8794, "/api/backup", { method: "POST", cookie });
+    assert.equal(backup.status, 200);
+    const kaynak = path.join(server.root, "yedek", "Elle", backup.data.name);
+    const eskiAd = "veresiye-elle-2020-01-01-120000.db";
+    const baskaAd = "veresiye-elle-2020-01-02-120000.db";
+    fs.copyFileSync(kaynak, path.join(server.root, "yedek", "Elle", eskiAd));
+    fs.copyFileSync(kaynak, path.join(server.root, "yedek", "Elle", baskaAd));
+    const eski = new DatabaseSync(path.join(server.root, "yedek", "Elle", eskiAd));
+    eski.prepare("DELETE FROM settings WHERE key = 'firma_adi'").run();
+    eski.close();
+    const baska = new DatabaseSync(path.join(server.root, "yedek", "Elle", baskaAd));
+    baska.prepare("UPDATE settings SET value = ? WHERE key = 'firma_adi'").run("Başka Firma");
+    baska.close();
+    const reddedilen = await call(8794, "/api/restore", {
+      method: "POST",
+      cookie,
+      body: { category: "manual", name: baskaAd, actionPassword: "yetkili" },
+    });
+    assert.equal(reddedilen.status, 200, JSON.stringify(reddedilen.data));
+    const eskiYedek = await call(8794, "/api/restore", {
+      method: "POST",
+      cookie: reddedilen.cookie,
+      body: { category: "manual", name: eskiAd, actionPassword: "yetkili" },
+    });
+    assert.equal(eskiYedek.status, 200, JSON.stringify(eskiYedek.data));
+  } finally {
+    await stopServer(server.child);
+  }
 });

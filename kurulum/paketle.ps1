@@ -1,5 +1,6 @@
 param(
-  [string]$Ad = ""
+  [string]$Ad = "",
+  [string]$GuncellemeAd = ""
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -66,7 +67,8 @@ if ($LASTEXITCODE -ne 0) { throw "Masaustu programi derlenemedi." }
 & $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/win32manifest:$manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.FileSystem.dll "/r:$webCore" "/r:$webForms" "/out:$(Join-Path $Stage 'terminal\VeresiyeTerminal.exe')" (Join-Path $Stage "terminal\VeresiyeTerminal.cs")
 if ($LASTEXITCODE -ne 0) { throw "Terminal programi derlenemedi." }
 
-$guncellemeZip = Join-Path $Final "veresiye-guncelleme-$appVersion.zip"
+if (-not $GuncellemeAd) { $GuncellemeAd = "veresiye-guncelleme-$appVersion.zip" }
+$guncellemeZip = Join-Path $Final $GuncellemeAd
 $guncellemeOzet = "$guncellemeZip.sha256"
 if ((Test-Path $guncellemeZip) -or (Test-Path $guncellemeOzet)) { throw "Guncelleme paketi zaten var, uzerine yazilmadi: $guncellemeZip" }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "guncelleme") | Out-Null

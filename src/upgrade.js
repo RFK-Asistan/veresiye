@@ -57,7 +57,7 @@ export function backupDatabaseFile(file, dir) {
     try {
       firma = db.prepare("SELECT value FROM settings WHERE key = 'firma_adi'").get()?.value || "";
     } catch { /* eski dosyada ayar tablosu yok */ }
-    const dest = uniqueBackupFile(path.join(dir, "Guncelleme"), "veresiye-guncelleme", new Date(), firma);
+    const dest = uniqueBackupFile(path.join(dir, "Guncelleme"), "güncelleme", new Date(), firma);
     vacuumInto(db, dest.file);
     return { file: dest.file, schemaVersion: version };
   } finally {

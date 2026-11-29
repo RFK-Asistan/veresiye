@@ -258,5 +258,5 @@ test("güncelleme kaynağı lisans sırrı ve GitHub adresini terminale koymaz",
   assert.match(terminal, /\/api\/guncelleme/);
   assert.match(yayin, /Bu surumu GitHub'a yayinla/);
   assert.match(fs.readFileSync(path.resolve("kurulum", "veresiye.iss"), "utf8"), /guncelleme\\\*/);
-  assert.equal(APP_VERSION, "1.2.1");
+  assert.equal(APP_VERSION, "1.2.9");
 });

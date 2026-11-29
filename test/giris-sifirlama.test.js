@@ -62,8 +62,22 @@ test("sifirlama yalniz bu bilgisayarin kaydini alir", async () => {
   assert.equal(yok, null);
 });
 
+function calisanPython() {
+  const adaylar = [
+    path.join("D:\\Lisans-Yönetim", ".venv", "Scripts", "python.exe"),
+    path.join(process.env.LOCALAPPDATA || "", "Programs", "Python", "Python312", "python.exe"),
+  ];
+  for (const aday of adaylar) {
+    if (!aday || !fs.existsSync(aday)) continue;
+    const deneme = spawnSync(aday, ["-c", "import hashlib"], { encoding: "utf8" });
+    if (deneme.status === 0) return aday;
+  }
+  return "";
+}
+
 test("lisans programinin sifre ozeti veresiye ile ayni", () => {
-  const python = path.join("D:\\Lisans-Yönetim", ".venv", "Scripts", "python.exe");
+  const python = calisanPython();
+  assert.ok(python, "scrypt karşılaştırması için çalışan Python yok");
   const result = spawnSync(python, ["-c", "import hashlib,json; tuz='ab'*16; print(json.dumps(hashlib.scrypt('gecici'.encode(), salt=tuz.encode(), n=16384, r=8, p=1, dklen=32).hex()))"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   const ozet = JSON.parse(result.stdout);
@@ -73,7 +87,7 @@ test("lisans programinin sifre ozeti veresiye ile ayni", () => {
 
 test("terminal ayarlari ve alarm one cikarma kaynakta durur", () => {
   const app = fs.readFileSync(path.resolve("public", "app.js"), "utf8");
-  assert.match(app, /if \(!ownerDesk\)/);
+  assert.match(app, /if \(!state\.me\?\.ownerDesk\)/);
   assert.match(app, /alarm-ac/);
   assert.match(app, /alarm-kapat/);
   const masa = fs.readFileSync(path.resolve("masaustu", "VeresiyeMasaustu.cs"), "utf8");

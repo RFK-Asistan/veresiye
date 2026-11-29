@@ -97,7 +97,7 @@ test("eski veritabanı yedeklenir, kayıt ve bakiye kalır", () => {
   assert.equal(Number(again.prepare("SELECT COUNT(*) AS n FROM customers").get().n), 1);
   assert.equal(customerBalance(again, 1), 2500);
   again.close();
-  assert.equal(fs.readdirSync(path.join(backupDir, "Guncelleme")).some((name) => name.startsWith("veresiye-sema-0-oncesi-")), true);
+  assert.equal(fs.readdirSync(path.join(backupDir, "Guncelleme")).some((name) => name.includes("_veresiye yedek_güncelleme")), true);
   assert.equal(fs.existsSync(file), true);
 });
 

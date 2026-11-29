@@ -148,9 +148,18 @@ async function limitAsildi(request, env) {
   return false;
 }
 
+function sorgu(request) {
+  const url = new URL(request.url);
+  return {
+    numara: url.searchParams.get("numara"),
+    parmakIzi: url.searchParams.get("parmakIzi"),
+    firma: url.searchParams.get("firma"),
+  };
+}
+
 async function oku(request, env) {
   if (await limitAsildi(request, env)) return json(429, { hata: "Çok fazla deneme. Biraz sonra yeniden deneyin." });
-  const veri = await govde(request);
+  const veri = request.method === "GET" ? sorgu(request) : await govde(request);
   const numara = numaraUygun(veri?.numara);
   if (!numara) return json(404, { hata: "Lisans bulunamadı." });
   const satir = await env.DB.prepare("SELECT zarf_json FROM belgeler WHERE lisans_no = ?").bind(numara).first();
@@ -318,6 +327,52 @@ async function firmaListesi(request, env) {
   return json(200, { kayitlar });
 }
 
+async function belgeSil(request, env) {
+  if (!(await yetkili(request, env))) return json(401, { hata: "Yetkisiz." });
+  const numara = numaraUygun((await govde(request))?.numara);
+  if (!numara) return json(400, { hata: "Lisans numarası geçersiz." });
+  const adet = await env.DB.prepare(
+    `SELECT
+      (SELECT COUNT(*) FROM belgeler WHERE lisans_no = ?)
+      + (SELECT COUNT(*) FROM baglar WHERE lisans_no = ?)
+      + (SELECT COUNT(*) FROM firma_yazimi WHERE lisans_no = ?)
+      + (SELECT COUNT(*) FROM kaldirmalar WHERE lisans_no = ?)
+      + (SELECT COUNT(*) FROM giris_sifirlama WHERE lisans_no = ?) AS adet`,
+  ).bind(numara, numara, numara, numara, numara).first();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM belgeler WHERE lisans_no = ?").bind(numara),
+    env.DB.prepare("DELETE FROM baglar WHERE lisans_no = ?").bind(numara),
+    env.DB.prepare("DELETE FROM firma_yazimi WHERE lisans_no = ?").bind(numara),
+    env.DB.prepare("DELETE FROM kaldirmalar WHERE lisans_no = ?").bind(numara),
+    env.DB.prepare("DELETE FROM giris_sifirlama WHERE lisans_no = ?").bind(numara),
+  ]);
+  return json(200, { tamam: true, vardi: Number(adet?.adet || 0) > 0 });
+}
+
+async function belgeListesi(request, env) {
+  if (!(await yetkili(request, env))) return json(401, { hata: "Yetkisiz." });
+  const sonuc = await env.DB.prepare(
+    "SELECT lisans_no, sira, zarf_json, guncelleme FROM belgeler ORDER BY guncelleme DESC",
+  ).all();
+  const kayitlar = [];
+  for (const satir of sonuc.results || []) {
+    let zarf;
+    try {
+      zarf = JSON.parse(satir.zarf_json);
+    } catch {
+      continue;
+    }
+    if (!(await imzaGecerli(zarf)) || zarf.icerik?.lisans_no !== satir.lisans_no) continue;
+    kayitlar.push({
+      numara: satir.lisans_no,
+      sira: Number(satir.sira),
+      guncelleme: satir.guncelleme,
+      zarf,
+    });
+  }
+  return json(200, { kayitlar });
+}
+
 async function kaldirmaListesi(request, env) {
   if (!(await yetkili(request, env))) return json(401, { hata: "Yetkisiz." });
   const sonuc = await env.DB.prepare("SELECT lisans_no, bildirim FROM kaldirmalar ORDER BY bildirim").all();
@@ -325,17 +380,53 @@ async function kaldirmaListesi(request, env) {
   return json(200, { kayitlar });
 }
 
-async function yayin(request, env) {
-  if (!(await yetkili(request, env))) return json(401, { hata: "Yetkisiz." });
-  const zarf = await govde(request);
-  if (!(await imzaGecerli(zarf))) return json(400, { hata: "İmza geçersiz." });
+function tohumBaytlari(env) {
+  const ham = String(env.OZEL_TOHUM || "").trim();
+  if (!ham) return null;
+  try {
+    const bayt = Uint8Array.from(atob(ham), (c) => c.charCodeAt(0));
+    return bayt.length === 32 ? bayt : null;
+  } catch {
+    return null;
+  }
+}
+
+function seedPkcs8(tohum) {
+  const onek = Uint8Array.from([
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+  ]);
+  const paket = new Uint8Array(onek.length + tohum.length);
+  paket.set(onek);
+  paket.set(tohum, onek.length);
+  return paket;
+}
+
+async function zarfImzala(icerik, env) {
+  const tohum = tohumBaytlari(env);
+  if (!tohum || !icerik || typeof icerik !== "object") return null;
+  const ozel = await crypto.subtle.importKey("pkcs8", seedPkcs8(tohum), { name: "Ed25519" }, false, ["sign"]);
+  const veri = new TextEncoder().encode(canonicalJson(icerik));
+  const imza = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, ozel, veri));
+  const zarf = {
+    algoritma: "Ed25519",
+    acik_anahtar_parmak_izi: PARMAK_IZI,
+    icerik,
+    imza: btoa(String.fromCharCode(...imza)),
+  };
+  if (!(await imzaGecerli(zarf))) return null;
+  return zarf;
+}
+
+async function belgeKaydet(env, zarf) {
   const icerik = zarf.icerik;
   const numara = numaraUygun(icerik.lisans_no);
   if (!numara || icerik.lisans_no !== numara || !Number.isInteger(icerik.sira) || icerik.sira < 1) {
-    return json(400, { hata: "Belge kabul edilmedi." });
+    return { durum: 400, govde: { hata: "Belge kabul edilmedi." } };
   }
   const mevcut = await env.DB.prepare("SELECT sira FROM belgeler WHERE lisans_no = ?").bind(numara).first();
-  if (mevcut && Number(mevcut.sira) > icerik.sira) return json(409, { hata: "Daha eski belge yok sayıldı." });
+  if (mevcut && Number(mevcut.sira) > icerik.sira) {
+    return { durum: 409, govde: { hata: "Daha eski belge yok sayıldı." } };
+  }
   await env.DB.prepare(
     `INSERT INTO belgeler (lisans_no, sira, zarf_json, guncelleme) VALUES (?, ?, ?, ?)
      ON CONFLICT(lisans_no) DO UPDATE SET sira = excluded.sira, zarf_json = excluded.zarf_json, guncelleme = excluded.guncelleme`,
@@ -344,23 +435,49 @@ async function yayin(request, env) {
     await env.DB.prepare("DELETE FROM kaldirmalar WHERE lisans_no = ?").bind(numara).run();
     await env.DB.prepare("DELETE FROM giris_sifirlama WHERE lisans_no = ?").bind(numara).run();
   }
-  return json(200, { tamam: true });
+  return { durum: 200, govde: { tamam: true } };
+}
+
+async function yayin(request, env) {
+  if (!(await yetkili(request, env))) return json(401, { hata: "Yetkisiz." });
+  const zarf = await govde(request);
+  if (!(await imzaGecerli(zarf))) return json(400, { hata: "İmza geçersiz." });
+  const sonuc = await belgeKaydet(env, zarf);
+  return json(sonuc.durum, sonuc.govde);
+}
+
+async function imzalaYayin(request, env) {
+  if (!(await yetkili(request, env))) return json(401, { hata: "Yetkisiz." });
+  if (!tohumBaytlari(env)) return json(503, { hata: "Bulut mühürü hazır değil." });
+  const veri = await govde(request);
+  const icerik = veri && typeof veri === "object" && veri.icerik && typeof veri.icerik === "object"
+    ? veri.icerik
+    : veri;
+  const zarf = await zarfImzala(icerik, env);
+  if (!zarf) return json(400, { hata: "İmza üretilemedi." });
+  if (icerik?.tur === "durum_listesi") return json(200, zarf);
+  const sonuc = await belgeKaydet(env, zarf);
+  if (sonuc.durum !== 200) return json(sonuc.durum, sonuc.govde);
+  return json(200, zarf);
 }
 
 export default {
   async fetch(request, env) {
     const yol = new URL(request.url).pathname;
-    const izinli = request.method === "POST" && (
+    const izinli = (request.method === "GET" && yol === "/v1/lisans/oku") || request.method === "POST" && (
       yol === "/v1/lisans/oku"
       || yol === "/v1/lisans/yayin"
+      || yol === "/v1/lisans/imzala-yayin"
       || yol === "/v1/lisans/kaldir"
       || yol === "/v1/lisans/kaldirmalar"
       || yol === "/v1/lisans/firmalar"
+      || yol === "/v1/lisans/belgeler"
       || yol === "/v1/aday"
       || yol === "/v1/adaylar"
       || yol === "/v1/lisans/giris-sifirla"
       || yol === "/v1/lisans/giris-sifirlama"
       || yol === "/v1/lisans/giris-sifirlama-sil"
+      || yol === "/v1/lisans/sil"
     );
     if (!izinli) return new Response("Veresiye lisans", { status: 404 });
     try {
@@ -370,11 +487,14 @@ export default {
       if (yol === "/v1/lisans/kaldir") return await kaldir(request, env);
       if (yol === "/v1/lisans/kaldirmalar") return await kaldirmaListesi(request, env);
       if (yol === "/v1/lisans/firmalar") return await firmaListesi(request, env);
+      if (yol === "/v1/lisans/belgeler") return await belgeListesi(request, env);
+      if (yol === "/v1/lisans/imzala-yayin") return await imzalaYayin(request, env);
       if (yol === "/v1/aday") return await adayEkle(request, env);
       if (yol === "/v1/adaylar") return await adayListesi(request, env);
       if (yol === "/v1/lisans/giris-sifirla") return await girisKaydet(request, env);
       if (yol === "/v1/lisans/giris-sifirlama") return await girisOku(request, env);
       if (yol === "/v1/lisans/giris-sifirlama-sil") return await girisSil(request, env);
+      if (yol === "/v1/lisans/sil") return await belgeSil(request, env);
       return await yayin(request, env);
     } catch {
       return json(503, { hata: "Lisans hizmeti şu an yanıt vermiyor." });

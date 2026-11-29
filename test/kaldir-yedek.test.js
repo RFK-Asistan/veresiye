@@ -33,7 +33,7 @@ test("kaldirma once yedek alir sonra canli veriyi siler", async () => {
     now: new Date("2026-11-18T13:20:00"),
   });
   assert.equal(result.backedUp, true);
-  assert.match(path.basename(result.backupFile), /^veresiye-kaldirma-2026-11-18-\d{6}\.db$/);
+  assert.match(path.basename(result.backupFile), /^Veresiye_\d{2}\.\d{2}\.\d{4}_\d{2}\.\d{2}_veresiye yedek_kaldırma\.db$/);
   assert.equal(fs.existsSync(result.backupFile), true);
   assert.equal(fs.existsSync(dataRoot), false);
   assert.equal(fs.existsSync(path.join(local, "Veresiye")), false);

@@ -31,6 +31,7 @@ export function enterAction({ modal, tag, enter, view, sheet, searchId }) {
   if (modal === "action-password") return "save-action-password";
   if (modal === "reset-password") return "save-reset";
   if (modal === "password" || modal === "reason") return "submit-gate";
+  if (modal === "reminders" && searchId !== "vade-gizle") return "vade-goruldu";
   if (modal) return "none";
   if (searchId === "ledger-search" || searchId === "home-search" || searchId === "hasta-search" || searchId === "picker-q") return "search";
   if (enter === "save" && view === "ekstre" && sheet === "veresiye") return "save-veresiye";
@@ -74,7 +75,7 @@ export function veresiyeTitle(value) {
   return patientNote(text);
 }
 
-const MAX_KURUS = 10_000_000 * 100;
+const MAX_KURUS = 1_000_000_000 * 100;
 
 export function reasonLabel(code) {
   return REASONS.find((item) => item.code === code)?.label || "";
@@ -162,6 +163,44 @@ export function parseMoney(value) {
   const kurus = Math.round(Number(text) * 100);
   if (!Number.isFinite(kurus) || kurus < 0 || kurus > MAX_KURUS) return null;
   return kurus;
+}
+
+function liraGrup(rakam) {
+  return rakam.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function imlecLira(grup, adet) {
+  if (adet <= 0) return 0;
+  let gorulen = 0;
+  for (let i = 0; i < grup.length; i += 1) {
+    if (grup[i] >= "0" && grup[i] <= "9") gorulen += 1;
+    if (gorulen === adet) return i + 1;
+  }
+  return grup.length;
+}
+
+export function paraMaske(raw, caret) {
+  const text = String(raw ?? "");
+  const pos = Number.isInteger(caret) ? Math.max(0, Math.min(caret, text.length)) : text.length;
+  const sol = text.slice(0, pos);
+  const solVirgul = sol.indexOf(",");
+  const kurusta = solVirgul !== -1;
+  const liraSol = (solVirgul === -1 ? sol : sol.slice(0, solVirgul)).replace(/\D/g, "").length;
+  const kurusSol = solVirgul === -1 ? 0 : sol.slice(solVirgul + 1).replace(/\D/g, "").length;
+  const virgul = text.indexOf(",");
+  let lira = (virgul === -1 ? text : text.slice(0, virgul)).replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  const kurusHam = virgul === -1 ? "" : text.slice(virgul + 1).replace(/\D/g, "");
+  if (!lira && !kurusta) return { text: "", caret: 0 };
+  if (!lira) lira = "0";
+  const tavan = String(Math.floor(MAX_KURUS / 100));
+  while (lira.length > tavan.length || (lira.length === tavan.length && lira > tavan)) lira = lira.slice(0, -1);
+  const kurus = kurusta ? (kurusHam + "00").slice(0, 2) : "00";
+  const grup = liraGrup(lira);
+  const goster = `${grup},${kurus}`;
+  const imlec = kurusta
+    ? Math.min(goster.length, grup.length + 1 + kurusSol)
+    : imlecLira(grup, Math.min(liraSol, lira.length));
+  return { text: goster, caret: imlec };
 }
 
 export function formatMoney(kurus) {

@@ -76,6 +76,27 @@ class Options
         }
         return options;
     }
+
+    public static string MakineParmagi()
+    {
+        try
+        {
+            object ham = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography", "MachineGuid", "");
+            string guid = ham == null ? "" : ham.ToString().Trim().ToLowerInvariant();
+            if (guid.Length < 8) return "";
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] ozet = sha.ComputeHash(Encoding.UTF8.GetBytes(guid));
+                StringBuilder yaz = new StringBuilder(64);
+                foreach (byte bayt in ozet) yaz.Append(bayt.ToString("x2"));
+                return yaz.ToString();
+            }
+        }
+        catch
+        {
+            return "";
+        }
+    }
 }
 
 class Result
@@ -312,7 +333,7 @@ class Finder
 
     public static void Open(Found found)
     {
-        Process.Start("http://" + found.Address + ":" + found.Port + "/?acilis=1");
+        Process.Start("http://" + found.Address + ":" + found.Port + "/?acilis=1&tp=" + Uri.EscapeDataString(Options.MakineParmagi()));
     }
 
     public static int Kiyas(string left, string right)
@@ -530,7 +551,7 @@ class MainForm : Form
                     else if (mesaj == "alarm-kapat") TopMost = false;
                 };
             }
-            web.Source = new Uri("http://" + found.Address + ":" + found.Port + "/?acilis=1");
+            web.Source = new Uri("http://" + found.Address + ":" + found.Port + "/?acilis=1&tp=" + Uri.EscapeDataString(Options.MakineParmagi()));
             web.Visible = true;
             web.BringToFront();
             finder.Visible = false;

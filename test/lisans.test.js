@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,6 +21,7 @@ import {
   kalanGun,
   lisansDosyalariniTemizle,
   aktivasyonGetir,
+  bulutIstegiHazirla,
   lisansBelgesiYenile,
   lisansKlasoru,
   lisansOzeti,
@@ -30,7 +32,10 @@ import { compileHost, configText, frameworkCompiler } from "../src/service-contr
 import { PARMAK_IZI } from "../src/lisans-acik-anahtar.js";
 import { APP_VERSION } from "../src/version.js";
 
-const GERCEK_BELGE = "D:\\Lisans-Yönetim\\LY-2026-000001.lic.json";
+const GERCEK_BELGE = [
+  "E:\\Lisans-Yönetim\\LY-2026-000001.lic.json",
+  "D:\\Lisans-Yönetim\\LY-2026-000001.lic.json",
+].find((aday) => fs.existsSync(aday)) || "E:\\Lisans-Yönetim\\LY-2026-000001.lic.json";
 
 function ornek(degisiklik = {}) {
   return {
@@ -196,6 +201,17 @@ test("yavaş lisans sunucusu bir kez daha denenir", async () => {
   assert.ok(Date.now() - bas < 3000);
 });
 
+test("kesilen lisans bağlantısı ECONNRESET yazar", async () => {
+  const sonuc = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", {
+    fetch: async () => {
+      const hata = new Error("socket hang up");
+      hata.code = "ECONNRESET";
+      throw hata;
+    },
+  });
+  assert.match(sonuc.hata, /ECONNRESET/);
+});
+
 test("lisans sunucusunun hata kodu ekrana yazılır", async () => {
   let cagri = 0;
   const sonuc = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", {
@@ -206,6 +222,105 @@ test("lisans sunucusunun hata kodu ekrana yazılır", async () => {
   });
   assert.equal(cagri, 2);
   assert.match(sonuc.hata, /HTTP 503/);
+});
+
+function bulutDenemeSunucusu(yanitlar) {
+  const istekler = [];
+  const sunucu = http.createServer((req, res) => {
+    const parcalar = [];
+    req.on("data", (parca) => parcalar.push(parca));
+    req.on("end", () => {
+      const adres = new URL(req.url, "http://127.0.0.1");
+      let govde = {};
+      if (req.method === "GET") {
+        govde = {
+          numara: adres.searchParams.get("numara") || "",
+          parmakIzi: adres.searchParams.get("parmakIzi") || "",
+        };
+      } else {
+        try { govde = JSON.parse(Buffer.concat(parcalar).toString("utf8")); } catch { govde = {}; }
+      }
+      istekler.push({ yontem: req.method, numara: govde.numara, parmakIzi: govde.parmakIzi, ua: req.headers["user-agent"] || "" });
+      const yanit = yanitlar[govde.numara];
+      if (yanit === "kes") {
+        req.socket.destroy();
+        return;
+      }
+      res.writeHead(yanit.durum, { "content-type": "application/json" });
+      res.end(JSON.stringify(yanit.govde || {}));
+    });
+  });
+  return new Promise((resolve) => {
+    sunucu.listen(0, "127.0.0.1", () => {
+      const port = sunucu.address().port;
+      resolve({
+        istekler,
+        adres: `http://127.0.0.1:${port}/v1/lisans/oku`,
+        kapat: () => new Promise((done) => sunucu.close(() => done())),
+      });
+    });
+  });
+}
+
+test("lisans numarası buluttan onay ve red alır", async () => {
+  const sunucu = await bulutDenemeSunucusu({
+    "AAAA-BBBB-CCCC-DDDD": { durum: 404, govde: { hata: "Lisans bulunamadı." } },
+    "BBBB-CCCC-DDDD-EEEE": { durum: 409, govde: { hata: "Bu lisans başka bir bilgisayara bağlı. Yeni bir lisans numarası gerekir." } },
+    "CCCC-DDDD-EEEE-FFFF": { durum: 410, govde: { hata: "Bu lisans program kaldırıldığı için iptal edildi. Yeniden kurmak için yeni bir lisans numarası almanız gerekir." } },
+    "DDDD-EEEE-FFFF-GGGG": { durum: 200, govde: { tur: "yanlis" } },
+    "EEEE-FFFF-GGGG-HHHH": { durum: 429, govde: { hata: "Çok fazla deneme. Biraz sonra yeniden deneyin." } },
+    "FFFF-GGGG-HHHH-JJJJ": "kes",
+  });
+  try {
+    const ortak = { adres: sunucu.adres, parmakIzi: "ab".repeat(32), zamanAsimiMs: 5000 };
+    const yok = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", ortak);
+    assert.match(yok.hata, /bulutta yok/);
+    await assert.rejects(() => aktivasyonGetir("BBBB-CCCC-DDDD-EEEE", ortak), /başka bir bilgisayara/);
+    await assert.rejects(() => aktivasyonGetir("CCCC-DDDD-EEEE-FFFF", ortak), /kaldırıldığı için iptal/);
+    const bozuk = await aktivasyonGetir("DDDD-EEEE-FFFF-GGGG", ortak);
+    assert.match(bozuk.hata, /doğrulanamadı/);
+    const cok = await aktivasyonGetir("EEEE-FFFF-GGGG-HHHH", ortak);
+    assert.match(cok.hata, /Çok fazla deneme/);
+    const kesik = await aktivasyonGetir("FFFF-GGGG-HHHH-JJJJ", ortak);
+    assert.match(kesik.hata, /CURL|ECONNRESET|ulaşılamadı/);
+    const nodeYok = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", { ...ortak, tasima: "node" });
+    assert.match(nodeYok.hata, /bulutta yok/);
+    assert.ok(sunucu.istekler.length >= 8);
+    assert.equal(sunucu.istekler[0].yontem, "GET");
+    assert.match(sunucu.istekler[0].ua, /^Veresiye\//);
+    assert.equal(sunucu.istekler[0].parmakIzi, "ab".repeat(32));
+  } finally {
+    await sunucu.kapat();
+  }
+});
+
+test("pencerenin getirdiği bulut yanıtı onay ve red olarak yazılır", async () => {
+  const iz = "ab".repeat(32);
+  const hazir = bulutIstegiHazirla("AAAA-BBBB-CCCC-DDDD", { parmakIzi: iz, firma: "Doğan Eczanesi" });
+  assert.equal(hazir.adres, "https://veresiye-lisans.dinleverahatla.workers.dev/v1/lisans/oku");
+  assert.match(hazir.adresGet, /numara=AAAA-BBBB-CCCC-DDDD/);
+  assert.match(hazir.adresGet, /parmakIzi=abab/);
+  assert.equal(JSON.parse(hazir.govde).parmakIzi, iz);
+  assert.equal(JSON.parse(hazir.govde).firma, "Doğan Eczanesi");
+  const ortak = {
+    parmakIzi: "",
+    fetch: () => { throw new Error("ağ çağrılmamalı"); },
+  };
+  const yok = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", {
+    ...ortak,
+    bulutYanit: { durum: 404, metin: JSON.stringify({ hata: "Lisans bulunamadı." }) },
+  });
+  assert.match(yok.hata, /bulutta yok/);
+  await assert.rejects(() => aktivasyonGetir("BBBB-CCCC-DDDD-EEEE", {
+    ...ortak,
+    bulutYanit: { durum: 409, metin: JSON.stringify({ hata: "Bu lisans başka bir bilgisayara bağlı. Yeni bir lisans numarası gerekir." }) },
+  }), /başka bir bilgisayara/);
+  const kopuk = await aktivasyonGetir("AAAA-BBBB-CCCC-DDDD", {
+    ...ortak,
+    bulutYanit: { hata: "Bağlantı kesildi: ConnectionReset", kod: "EDGE" },
+  });
+  assert.match(kopuk.hata, /EDGE/);
+  assert.match(kopuk.hata, /ConnectionReset/);
 });
 
 test("lisans klasörü veritabanından ayrıdır", () => {
@@ -752,6 +867,52 @@ test("yedekten açılan kurulum lisans ekranından boş veriye döner", async ()
   }
 });
 
+test("boş kurulum lisans adımından ilk seçime döner, kayıt varken dönmez", async () => {
+  const server = startServer(8926, { VERESIYE_LISANS_ZORUNLU: "1" });
+  try {
+    await server.ready;
+    const gunluk = path.join(server.root, "yedek", "Gunluk");
+    fs.mkdirSync(gunluk, { recursive: true });
+    fs.writeFileSync(path.join(gunluk, "veresiye-gunluk-2026-11-23-120219.db"), "yedek");
+    const bos = await call(8926, "/api/kurulum-veri", { method: "POST", body: { secim: "bos" } });
+    assert.equal(bos.status, 200, server.log());
+    const kurulum = await call(8926, "/api/status");
+    assert.equal(kurulum.data.kurulumGeri, true);
+    assert.equal(kurulum.data.kurulumSecimi, false);
+    assert.equal(kurulum.data.needsSetup, true);
+    const setup = await call(8926, "/api/setup", {
+      method: "POST",
+      body: { displayName: "Ada", username: "ada", password: "giris", actionPassword: "yetkili" },
+    });
+    assert.equal(setup.status, 200, server.log());
+    const lisansEkrani = await call(8926, "/api/status");
+    assert.equal(lisansEkrani.data.needsSetup, false);
+    assert.equal(lisansEkrani.data.kurulumGeri, true);
+    const dosya = path.join(server.root, "veresiye.db");
+    const db = new DatabaseSync(dosya);
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.prepare("INSERT INTO customers (name, name_fold, phone, note, note_fold, created_at) VALUES (?, ?, ?, '', '', ?)").run("Deneme", "deneme", "5321112233", "2026-11-27T00:00:00.000Z");
+    db.close();
+    const kilit = await call(8926, "/api/kurulum-veri", { method: "POST", body: { secim: "geri" } });
+    assert.equal(kilit.status, 409, server.log());
+    assert.match(kilit.data.error, /Kayıtlar duruyor/);
+    const sil = new DatabaseSync(dosya);
+    sil.exec("PRAGMA busy_timeout = 5000");
+    sil.exec("DELETE FROM customers");
+    sil.close();
+    const geri = await call(8926, "/api/kurulum-veri", { method: "POST", body: { secim: "geri" } });
+    assert.equal(geri.status, 200, server.log());
+    const secim = await call(8926, "/api/status");
+    assert.equal(secim.data.needsSetup, true);
+    assert.equal(secim.data.kurulumSecimi, true);
+    assert.equal(secim.data.kurulumGeri, false);
+    const arayuz = fs.readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+    assert.match(arayuz, /id="kurulum-geri">Seçime dön/);
+  } finally {
+    await stopServer(server.child);
+  }
+});
+
 test("başvuru gövdesinde şifre yoktur", () => {
   const govde = basvuruGovdesi({
     firma: "Ada Firma",
@@ -775,5 +936,13 @@ test("arayüz lisansı sunucudan gelen uyarıyla gösterir", () => {
   assert.match(app, /Lisans numarası/);
   assert.match(app, /Aktive Et/);
   assert.match(app, /Kayıtları görüntüle/);
+  assert.match(app, /Lisans buluttan kontrol ediliyor/);
+  assert.match(app, /bulutta kontrol edilir/);
+  assert.match(app, /lisans-bulut/);
+  assert.match(app, /searchParams\.set\("numara"/);
+  assert.match(app, /\/api\/lisans\/bulut-hazirla/);
+  const masa = fs.readFileSync(new URL("../masaustu/VeresiyeMasaustu.cs", import.meta.url), "utf8");
+  assert.match(masa, /NavigateWithWebResourceRequest/);
+  assert.match(masa, /bulutAsama/);
   assert.match(css, /\.lisans-serit/);
 });

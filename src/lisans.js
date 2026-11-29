@@ -1,6 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -8,6 +10,7 @@ import { istanbulToday } from "../public/format.js";
 import { ACIK_ANAHTAR, ALGORITMA, PARMAK_IZI } from "./lisans-acik-anahtar.js";
 import { isInstalledRoot, programDataRoot, uninstallBackupDir } from "./paths.js";
 import { APP_VERSION } from "./version.js";
+import { yeniKayitKarari, yeniKayitOku } from "./lisans-yeni.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const YENI_NUMARA = /^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/;
@@ -15,6 +18,8 @@ const ESKI_NUMARA = /^LY-\d{4}-\d{6}(?:-[A-HJ-NP-Z2-9]{12})?$/;
 const LISANS_NUMARASI = new RegExp(`${YENI_NUMARA.source}|${ESKI_NUMARA.source}`);
 const BULUT_NUMARASI = new RegExp(`${YENI_NUMARA.source}|^LY-\\d{4}-\\d{6}-[A-HJ-NP-Z2-9]{12}$`);
 const VARSAYILAN_BULUT = "https://veresiye-lisans.dinleverahatla.workers.dev/v1/lisans/oku";
+const PROVA_OKU = "https://dogan-yazilim-lisans-prova.dinleverahatla.workers.dev/prova/v1/oku";
+const PROVA_ACIK_ANAHTAR = Buffer.from("6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=", "base64");
 export const KALDIRILDI_MESAJI = "Bu lisans program kaldırıldığı için iptal edildi. Yeniden kurmak için yeni bir lisans numarası almanız gerekir.";
 
 export class LisansKaldirildi extends Error {
@@ -242,8 +247,15 @@ function kullanim(icerik, bugun, programKodu, programSurumu) {
   return sonuc(true, true, "Lisans geçerli.", icerik);
 }
 
+function dogrulamaAnahtari(zarf, secenek) {
+  if (secenek.acikAnahtar) return secenek.acikAnahtar;
+  const iz = zarf && typeof zarf.acik_anahtar_parmak_izi === "string" ? zarf.acik_anahtar_parmak_izi : "";
+  if (iz && esitMetin(iz, parmakIzi(PROVA_ACIK_ANAHTAR))) return PROVA_ACIK_ANAHTAR;
+  return ACIK_ANAHTAR;
+}
+
 export function belgeDogrula(zarf, secenek = {}) {
-  const anahtar = secenek.acikAnahtar || ACIK_ANAHTAR;
+  const anahtar = dogrulamaAnahtari(zarf, secenek);
   const bugun = lisansBugun(secenek) || istanbulToday();
   const acilan = imzayiAc(zarf, anahtar);
   if (acilan.hata) return sonuc(false, false, acilan.hata, null);
@@ -285,7 +297,7 @@ function listeDogrula(zarf, acikAnahtar) {
 }
 
 export function belgeVeListeDogrula(belge, liste, secenek = {}) {
-  const anahtar = secenek.acikAnahtar || ACIK_ANAHTAR;
+  const anahtar = dogrulamaAnahtari(belge, secenek);
   const listeSonuc = listeDogrula(liste, anahtar);
   if (listeSonuc.hata) return sonuc(false, false, listeSonuc.hata, null);
   const belgeSonuc = belgeDogrula(belge, secenek);
@@ -396,7 +408,7 @@ function durumKodu(neden) {
   if (neden.includes("iptal")) return "iptal";
   if (neden.includes("askıya")) return "askida";
   if (neden.includes("süresi dolmuş") || neden.includes("başlamadı")) return neden.includes("başlamadı") ? "baslamadi" : "suresi_dolmus";
-  if (neden.includes("Cihaz")) return "cihaz";
+  if (neden.includes("Cihaz") || neden.includes("bağlı") || neden.includes("kimliği")) return neden.includes("Cihaz") ? "cihaz" : "baska";
   return "gecersiz";
 }
 
@@ -411,6 +423,8 @@ function bosOzet(zorunlu, klasor) {
     durum: "yok",
     lisansNo: "",
     musteri: "",
+    tur: "",
+    baslangic: "",
     bitis: "",
     kalanGun: null,
     sayac: "",
@@ -437,6 +451,30 @@ export function lisansOzeti(secenek = {}) {
   const klasor = lisansKlasoru({ root, env });
   const taban = bosOzet(zorunlu, klasor);
   try {
+    const sabitOn = lisansBugun(secenek);
+    const gun = sabitOn || gorunenGun(klasor, istanbulToday());
+    const yeni = yeniKayitOku(klasor);
+    if (yeni) {
+      const karar = yeniKayitKarari(yeni, gun, buBilgisayarParmakIzi() || "");
+      const bitis = typeof yeni.bitis === "string" ? yeni.bitis : "";
+      return {
+        ...taban,
+        belgeVar: true,
+        sistem: "yeni",
+        kullanilabilir: karar.kullanilabilir,
+        yazilabilir: karar.kullanilabilir || !zorunlu,
+        durum: karar.kullanilabilir ? "gecerli" : durumKodu(karar.neden),
+        uyari: karar.uyari || (karar.kullanilabilir ? "" : karar.neden),
+        ozellikler: Array.isArray(yeni.ozellikler) ? yeni.ozellikler : [],
+        lisansNo: yeni.numara,
+        musteri: typeof yeni.firma === "string" ? yeni.firma : "",
+        tur: yeni.tur === "suresiz" ? "suresiz" : "sureli",
+        baslangic: typeof yeni.baslangic === "string" ? yeni.baslangic : "",
+        bitis,
+        kalanGun: yeni.tur === "suresiz" ? null : kalanGun(bitis, gun),
+        sayac: sayacMetni(yeni.tur === "suresiz" ? "suresiz" : "sureli", bitis, gun),
+      };
+    }
     const yol = belgeDosyasi(klasor);
     if (!yol) return taban;
     taban.belgeVar = true;
@@ -461,6 +499,8 @@ export function lisansOzeti(secenek = {}) {
     const icerik = belge.icerik || {};
     taban.lisansNo = typeof icerik.lisans_no === "string" ? icerik.lisans_no : "";
     taban.musteri = typeof icerik.musteri_adi === "string" ? icerik.musteri_adi : "";
+    taban.tur = icerik.lisans_turu === "suresiz" || icerik.lisans_turu === "sureli" ? icerik.lisans_turu : "";
+    taban.baslangic = typeof icerik.baslangic === "string" ? icerik.baslangic : "";
     taban.bitis = typeof icerik.bitis === "string" ? icerik.bitis : "";
     if (!belge.kullanilabilir) return uygula(taban, durumKodu(belge.neden), belge.neden);
     const parmak = Object.hasOwn(secenek, "parmakIzi") ? secenek.parmakIzi : buBilgisayarParmakIzi();
@@ -555,6 +595,32 @@ export function bulutAdresi(env = process.env) {
   return env.VERESIYE_LISANS_URL || VARSAYILAN_BULUT;
 }
 
+export function lisansOkumaAdresi(env = process.env) {
+  // Üretim okuma adresi ile başvuru/kaldırma aynı bulut noktasını kullanır.
+  // Prova yalnız açık prova düğmesi / VERESIYE_PROVA_KOK ile seçilir.
+  return bulutAdresi(env);
+}
+
+function provaOkumaAdresiMi(adres) {
+  try {
+    const url = new URL(adres);
+    return url.hostname === "dogan-yazilim-lisans-prova.dinleverahatla.workers.dev"
+      && url.pathname.endsWith("/prova/v1/oku");
+  } catch {
+    return false;
+  }
+}
+
+function okumaSecenek(adres, secenek) {
+  if (!provaOkumaAdresiMi(adres) || secenek.acikAnahtar) return secenek;
+  return { ...secenek, acikAnahtar: PROVA_ACIK_ANAHTAR };
+}
+
+function zarfiAyikla(veri) {
+  if (veri && typeof veri === "object" && !Array.isArray(veri) && veri.zarf && typeof veri.zarf === "object") return veri.zarf;
+  return veri;
+}
+
 function sifirlamaAdresi(env, yol) {
   const oku = bulutAdresi(env);
   if (!oku || !oku.endsWith("/v1/lisans/oku")) return "";
@@ -571,12 +637,7 @@ export async function girisSifirlamasiniGetir(numara, secenek = {}) {
   const kontrol = new AbortController();
   const zaman = setTimeout(() => kontrol.abort(), secenek.zamanAsimiMs || 2500);
   try {
-    const yanit = await (secenek.fetch || fetch)(adres, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
-      body: JSON.stringify({ numara: yazi, parmakIzi: parmak || "" }),
-      signal: kontrol.signal,
-    });
+    const yanit = await lisansIstegi(adres, JSON.stringify({ numara: yazi, parmakIzi: parmak || "" }), secenek, kontrol.signal);
     if (!yanit.ok) return null;
     const veri = await yanit.json();
     if (!veri?.var) return null;
@@ -597,12 +658,7 @@ export async function girisSifirlamasiniBirak(numara, secenek = {}) {
   const kontrol = new AbortController();
   const zaman = setTimeout(() => kontrol.abort(), secenek.zamanAsimiMs || 2500);
   try {
-    await (secenek.fetch || fetch)(adres, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
-      body: JSON.stringify({ numara: yazi, parmakIzi: parmak || "" }),
-      signal: kontrol.signal,
-    });
+    await lisansIstegi(adres, JSON.stringify({ numara: yazi, parmakIzi: parmak || "" }), secenek, kontrol.signal);
   } catch { /* talimat yerelde uygulandi, sonraki acilista yeniden bakilir */ }
   finally { clearTimeout(zaman); }
 }
@@ -619,62 +675,691 @@ function baglantiHatasi(error) {
   if (error?.name === "AbortError" || kod === "ABORT_ERR") {
     return "Lisans sunucusu yanıt vermeden süre doldu. Bağlantı gelince yeniden deneyin.";
   }
-  if (kod) return `Lisans sunucusuna ulaşılamadı (${kod}). Bağlantı gelince yeniden deneyin.`;
+  if (kod) {
+    const ayrinti = String(error?.message || "").replace(/\s+/g, " ").trim();
+    const ek = ayrinti && ayrinti.length < 120 && !kod.includes(ayrinti) ? `: ${ayrinti}` : "";
+    return `Lisans sunucusuna ulaşılamadı (${kod}${ek}). Bağlantı gelince yeniden deneyin.`;
+  }
   return "Lisans sunucusuna ulaşılamadı. Bağlantı gelince yeniden deneyin.";
+}
+
+function yanitNesnesi(durum, metin) {
+  let jsonMu = false;
+  try {
+    if (metin) {
+      JSON.parse(metin);
+      jsonMu = true;
+    }
+  } catch {
+    jsonMu = false;
+  }
+  return {
+    status: durum,
+    ok: durum >= 200 && durum < 300,
+    metin,
+    headers: {
+      get(ad) {
+        return String(ad).toLowerCase() === "content-type" && jsonMu ? "application/json" : null;
+      },
+    },
+    async json() {
+      return metin ? JSON.parse(metin) : {};
+    },
+  };
+}
+
+function curlProgrami() {
+  if (process.platform !== "win32") return "";
+  const kok = process.env.SystemRoot || "C:\\Windows";
+  const adaylar = process.arch === "ia32"
+    ? [path.join(kok, "Sysnative", "curl.exe"), path.join(kok, "System32", "curl.exe")]
+    : [path.join(kok, "System32", "curl.exe")];
+  return adaylar.find((aday) => {
+    try { return fs.existsSync(aday); } catch { return false; }
+  }) || "";
+}
+
+const CURL_ISARET = "__VERESIYE_DURUM_";
+
+function curlMetniniAyir(metin) {
+  const yer = metin.lastIndexOf(`\n${CURL_ISARET}`);
+  if (yer < 0) return null;
+  const kuyruk = metin.slice(yer + 1 + CURL_ISARET.length);
+  const eslesen = /^(\d{3})__$/.exec(kuyruk);
+  if (!eslesen) return null;
+  return { durum: Number(eslesen[1]), govde: metin.slice(0, yer) };
+}
+
+function bulutPostCurl(adres, govde, sinyal, beklemeMs, kip, yontem = "POST") {
+  const curl = curlProgrami();
+  if (!curl) return Promise.reject(Object.assign(new Error("curl yok"), { code: "CURL_YOK" }));
+  const saniye = Math.max(1, Math.ceil(beklemeMs / 1000));
+  const arg = [
+    "-sS",
+      "--ssl-no-revoke",
+      "--max-time", String(saniye),
+      "-H", "content-type: application/json",
+      "-H", `user-agent: Veresiye/${APP_VERSION}`,
+      "-H", "accept: application/json",
+      "-w", `\n${CURL_ISARET}%{http_code}__`,
+    ];
+    if (yontem !== "GET") arg.push("-X", "POST", "--data-binary", "@-", adres);
+    else arg.push(adres);
+    if (kip === "v6") arg.unshift("-6");
+    if (kip === "v4") arg.unshift("-4");
+    if (kip === "v4" || String(adres).startsWith("http:")) arg.unshift("--http1.1");
+    return new Promise((resolve, reject) => {
+    if (sinyal?.aborted) {
+      reject(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+      return;
+    }
+    const cocuk = spawn(curl, arg, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const stdout = [];
+    const stderr = [];
+    let bitti = false;
+    const bitir = (hata, deger) => {
+      if (bitti) return;
+      bitti = true;
+      sinyal?.removeEventListener("abort", iptal);
+      if (hata) reject(hata);
+      else resolve(deger);
+    };
+    const iptal = () => {
+      cocuk.kill();
+      bitir(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+    };
+    sinyal?.addEventListener("abort", iptal, { once: true });
+    cocuk.stdout.on("data", (parca) => stdout.push(parca));
+    cocuk.stderr.on("data", (parca) => stderr.push(parca));
+    cocuk.on("error", (hata) => bitir(hata));
+    cocuk.on("close", (kod) => {
+      const metin = Buffer.concat(stdout).toString("utf8");
+      const hataMetni = Buffer.concat(stderr).toString("utf8").replace(/^curl:\s*\(\d+\)\s*/i, "").split(/\r?\n/)[0].trim();
+      const ayrilan = curlMetniniAyir(metin);
+      if (ayrilan && (kod === 0 || ayrilan.durum >= 100)) {
+        bitir(null, yanitNesnesi(ayrilan.durum, ayrilan.govde));
+        return;
+      }
+      if (kod === 28) {
+        bitir(Object.assign(new Error(hataMetni || "The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" }));
+        return;
+      }
+      bitir(Object.assign(new Error(hataMetni || `curl ${kod}`), { code: `CURL ${kod ?? "yok"}` }));
+    });
+    cocuk.stdin.on("error", () => {});
+    if (yontem === "GET") cocuk.stdin.end();
+    else cocuk.stdin.end(govde);
+  });
+}
+
+function bulutPostNode(adres, govde, sinyal) {
+  const hedef = new URL(adres);
+  const istemci = hedef.protocol === "http:" ? http : https;
+  return new Promise((resolve, reject) => {
+    const istek = istemci.request({
+      protocol: hedef.protocol,
+      hostname: hedef.hostname,
+      port: hedef.port || (hedef.protocol === "http:" ? 80 : 443),
+      path: `${hedef.pathname}${hedef.search}`,
+      method: "POST",
+      family: 4,
+      servername: hedef.hostname,
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(govde),
+        "user-agent": `Veresiye/${APP_VERSION}`,
+        accept: "application/json",
+      },
+    }, (yanit) => {
+      const parcalar = [];
+      yanit.on("data", (parca) => parcalar.push(parca));
+      yanit.on("error", reject);
+      yanit.on("end", () => {
+        resolve(yanitNesnesi(yanit.statusCode || 0, Buffer.concat(parcalar).toString("utf8")));
+      });
+    });
+    const iptal = () => istek.destroy(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+    if (sinyal?.aborted) iptal();
+    else sinyal?.addEventListener("abort", iptal, { once: true });
+    istek.on("error", reject);
+    istek.end(govde);
+  });
+}
+
+function bulutGetNode(adres, sinyal, aile) {
+  const hedef = new URL(adres);
+  const istemci = hedef.protocol === "http:" ? http : https;
+  return new Promise((resolve, reject) => {
+    const istek = istemci.request({
+      protocol: hedef.protocol,
+      hostname: hedef.hostname,
+      port: hedef.port || (hedef.protocol === "http:" ? 80 : 443),
+      path: `${hedef.pathname}${hedef.search}`,
+      method: "GET",
+      family: aile,
+      servername: hedef.hostname,
+      headers: {
+        accept: "application/json",
+        "user-agent": `Veresiye/${APP_VERSION}`,
+      },
+    }, (yanit) => {
+      const parcalar = [];
+      yanit.on("data", (parca) => parcalar.push(parca));
+      yanit.on("error", reject);
+      yanit.on("end", () => {
+        resolve(yanitNesnesi(yanit.statusCode || 0, Buffer.concat(parcalar).toString("utf8")));
+      });
+    });
+    const iptal = () => istek.destroy(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+    if (sinyal?.aborted) iptal();
+    else sinyal?.addEventListener("abort", iptal, { once: true });
+    istek.on("error", reject);
+    istek.end();
+  });
+}
+
+function tarayiciProgrami() {
+  if (process.platform !== "win32") return "";
+  const tek = process.env.ProgramFiles || "";
+  const cift = process.env["ProgramFiles(x86)"] || "";
+  const adaylar = [
+    path.join(tek, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(cift, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(tek, "Google", "Chrome", "Application", "chrome.exe"),
+    path.join(cift, "Google", "Chrome", "Application", "chrome.exe"),
+  ];
+  return adaylar.find((aday) => {
+    try { return Boolean(aday) && fs.existsSync(aday); } catch { return false; }
+  }) || "";
+}
+
+function jsonAyikla(metin) {
+  const yazi = String(metin || "");
+  const bas = yazi.indexOf("{");
+  const son = yazi.lastIndexOf("}");
+  if (bas < 0 || son <= bas) return "";
+  const parca = yazi.slice(bas, son + 1);
+  JSON.parse(parca);
+  return parca;
+}
+
+function durumTahmin(metin) {
+  const veri = JSON.parse(metin);
+  const hata = String(veri?.hata || "");
+  if (hata.includes("başka")) return 409;
+  if (hata.includes("kaldırıl")) return 410;
+  if (hata.includes("Çok fazla")) return 429;
+  if (hata) return 404;
+  return 200;
+}
+
+function resmiLisansAdresi(adres) {
+  try {
+    return new URL(adres).hostname === "veresiye-lisans.dinleverahatla.workers.dev";
+  } catch {
+    return false;
+  }
+}
+
+function dosyaAdresi(yol) {
+  return `file:///${encodeURI(yol.replace(/\\/g, "/")).replace(/#/g, "%23")}`;
+}
+
+function bulutPostTarayici(adres, govde, sinyal, beklemeMs) {
+  const program = tarayiciProgrami();
+  if (!program || !resmiLisansAdresi(adres)) {
+    return Promise.reject(Object.assign(new Error("tarayıcı yok"), { code: "TARAYICI_YOK" }));
+  }
+  const kok = path.join(process.env.TEMP || process.env.TMP || ".", `veresiye-lisans-${process.pid}-${Date.now()}`);
+  const profil = path.join(kok, "profil");
+  fs.mkdirSync(profil, { recursive: true });
+  const sayfa = path.join(kok, "lisans.html");
+  const html = `<!doctype html><meta charset="utf-8"><pre id="sonuc">bekliyor</pre><script>
+fetch(${JSON.stringify(adres)},{method:"POST",headers:{"content-type":"application/json"},body:${JSON.stringify(govde)}})
+.then(async (yanit)=>{const metin=await yanit.text();document.getElementById("sonuc").textContent=JSON.stringify({durum:yanit.status,metin});})
+.catch((hata)=>{document.getElementById("sonuc").textContent=JSON.stringify({hata:String(hata&&hata.message||hata)});});
+</script>`;
+  fs.writeFileSync(sayfa, html, "utf8");
+  const butce = Math.max(4000, beklemeMs);
+  return new Promise((resolve, reject) => {
+    const cocuk = spawn(program, [
+      "--headless=new",
+      "--disable-gpu",
+      "--disable-web-security",
+      "--no-first-run",
+      "--disable-extensions",
+      `--user-data-dir=${profil}`,
+      `--virtual-time-budget=${butce}`,
+      "--dump-dom",
+      dosyaAdresi(sayfa),
+    ], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout = [];
+    let bitti = false;
+    const temizle = () => { try { fs.rmSync(kok, { recursive: true, force: true }); } catch { /* dosya durur */ } };
+    const bitir = (hata, deger) => {
+      if (bitti) return;
+      bitti = true;
+      sinyal?.removeEventListener("abort", iptal);
+      temizle();
+      if (hata) reject(hata);
+      else resolve(deger);
+    };
+    const iptal = () => {
+      cocuk.kill();
+      bitir(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+    };
+    if (sinyal?.aborted) iptal();
+    else sinyal?.addEventListener("abort", iptal, { once: true });
+    cocuk.stdout.on("data", (parca) => stdout.push(parca));
+    cocuk.on("error", (hata) => bitir(hata));
+    cocuk.on("close", () => {
+      try {
+        const ham = Buffer.concat(stdout).toString("utf8")
+          .replace(/&quot;/g, "\"")
+          .replace(/&#39;/g, "'")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&amp;/g, "&");
+        const sonucMetni = ham.match(/id="sonuc">([\s\S]*?)<\/pre>/);
+        const json = (sonucMetni?.[1] || "").trim();
+        const veri = JSON.parse(json);
+        if (veri.hata && veri.durum == null) {
+          bitir(Object.assign(new Error(String(veri.hata)), { code: "TARAYICI" }));
+          return;
+        }
+        bitir(null, yanitNesnesi(Number(veri.durum) || 0, String(veri.metin || "")));
+      } catch {
+        bitir(Object.assign(new Error("Tarayıcı lisans sayfasını açamadı."), { code: "TARAYICI" }));
+      }
+    });
+  });
+}
+
+function kisaBekle(ms, sinyal) {
+  return new Promise((resolve, reject) => {
+    const zaman = setTimeout(() => {
+      sinyal?.removeEventListener("abort", iptal);
+      resolve();
+    }, ms);
+    const iptal = () => {
+      clearTimeout(zaman);
+      reject(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+    };
+    if (sinyal?.aborted) iptal();
+    else sinyal?.addEventListener("abort", iptal, { once: true });
+  });
+}
+
+async function hataAyiklamaKapisi(profil, sinyal) {
+  const dosya = path.join(profil, "DevToolsActivePort");
+  const son = Date.now() + 8000;
+  while (Date.now() < son) {
+    if (sinyal?.aborted) throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+    try {
+      const satir = fs.readFileSync(dosya, "utf8").split(/\r?\n/);
+      const kapi = Number(satir[0]);
+      if (kapi > 0) return kapi;
+    } catch { /* kapı henüz yazılmadı */ }
+    await kisaBekle(150, sinyal);
+  }
+  throw Object.assign(new Error("Tarayıcı lisans sayfasını açamadı."), { code: "TARAYICI" });
+}
+
+export async function bulutGetGorunur(adres, sinyal, beklemeMs) {
+  const program = tarayiciProgrami();
+  if (!program || !resmiLisansAdresi(adres)) {
+    return Promise.reject(Object.assign(new Error("tarayıcı yok"), { code: "TARAYICI_YOK" }));
+  }
+  const kok = path.join(process.env.TEMP || process.env.TMP || ".", `veresiye-lisans-${process.pid}-${Date.now()}`);
+  fs.mkdirSync(kok, { recursive: true });
+  const cocuk = spawn(program, [
+    "--remote-debugging-port=0",
+    `--user-data-dir=${kok}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-sync",
+    "about:blank",
+  ], { windowsHide: true, stdio: "ignore" });
+  let soket;
+  const oldur = () => {
+    try { soket?.close(); } catch { /* soket kapanır */ }
+    try {
+      spawn("taskkill", ["/PID", String(cocuk.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    } catch { /* süreç kapanır */ }
+    setTimeout(() => {
+      try { fs.rmSync(kok, { recursive: true, force: true }); } catch { /* profil durur */ }
+    }, 400);
+  };
+  return (async () => {
+    try {
+      const kapi = await hataAyiklamaKapisi(kok, sinyal);
+      let bilgi;
+      for (let deneme = 0; deneme < 20; deneme += 1) {
+        try {
+          bilgi = await fetch(`http://127.0.0.1:${kapi}/json/version`).then((yanit) => yanit.json());
+          if (bilgi?.webSocketDebuggerUrl) break;
+        } catch { /* kapı hazırlanıyor */ }
+        await kisaBekle(150, sinyal);
+      }
+      if (!bilgi?.webSocketDebuggerUrl) {
+        throw Object.assign(new Error("Tarayıcı lisans sayfasını açamadı."), { code: "TARAYICI" });
+      }
+      soket = new WebSocket(bilgi.webSocketDebuggerUrl);
+      await new Promise((resolve, reject) => {
+        const acildi = () => resolve();
+        const bozuldu = () => reject(Object.assign(new Error("Tarayıcı lisans sayfasını açamadı."), { code: "TARAYICI" }));
+        soket.addEventListener("open", acildi, { once: true });
+        soket.addEventListener("error", bozuldu, { once: true });
+      });
+      const bekleyen = new Map();
+      let sira = 0;
+      soket.addEventListener("message", (olay) => {
+        let mesaj;
+        try { mesaj = JSON.parse(String(olay.data)); } catch { return; }
+        const istek = mesaj.id ? bekleyen.get(mesaj.id) : null;
+        if (!istek) return;
+        bekleyen.delete(mesaj.id);
+        if (mesaj.error) istek.reject(new Error(mesaj.error.message || "Tarayıcı komutu olmadı."));
+        else istek.resolve(mesaj.result);
+      });
+      const gonder = (yontem, parametre, oturum) => new Promise((resolve, reject) => {
+        const no = ++sira;
+        bekleyen.set(no, { resolve, reject });
+        soket.send(JSON.stringify({ id: no, method: yontem, params: parametre, sessionId: oturum }));
+      });
+      const hedef = await gonder("Target.createTarget", { url: adres });
+      const oturum = await gonder("Target.attachToTarget", { targetId: hedef.targetId, flatten: true });
+      const son = Date.now() + Math.max(4000, Math.min(beklemeMs, 15000));
+      let metin = "";
+      while (Date.now() < son) {
+        if (sinyal?.aborted) throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+        try {
+          const deger = await gonder("Runtime.evaluate", {
+            expression: "document.body && document.body.innerText ? document.body.innerText : ''",
+            returnByValue: true,
+          }, oturum.sessionId);
+          metin = String(deger?.result?.value || "");
+          if (metin.includes("{") && metin.includes("}")) break;
+        } catch { /* sayfa henüz hazır değil */ }
+        await kisaBekle(200, sinyal);
+      }
+      const json = jsonAyikla(metin);
+      return yanitNesnesi(durumTahmin(json), json);
+    } finally {
+      oldur();
+    }
+  })();
+}
+
+function bulutGetTarayici(adres, sinyal, beklemeMs) {
+  const program = tarayiciProgrami();
+  let hedef;
+  try { hedef = new URL(adres); } catch { hedef = null; }
+  if (!program || hedef?.hostname !== "veresiye-lisans.dinleverahatla.workers.dev") {
+    return Promise.reject(Object.assign(new Error("tarayıcı yok"), { code: "TARAYICI_YOK" }));
+  }
+  const profil = path.join(process.env.TEMP || process.env.TMP || ".", `veresiye-lisans-${process.pid}-${Date.now()}`);
+  fs.mkdirSync(profil, { recursive: true });
+  const butce = Math.max(3000, beklemeMs);
+  return new Promise((resolve, reject) => {
+    const cocuk = spawn(program, [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--disable-extensions",
+      `--user-data-dir=${profil}`,
+      `--virtual-time-budget=${butce}`,
+      "--dump-dom",
+      adres,
+    ], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout = [];
+    let bitti = false;
+    const temizle = () => { try { fs.rmSync(profil, { recursive: true, force: true }); } catch { /* profil durur */ } };
+    const bitir = (hata, deger) => {
+      if (bitti) return;
+      bitti = true;
+      sinyal?.removeEventListener("abort", iptal);
+      temizle();
+      if (hata) reject(hata);
+      else resolve(deger);
+    };
+    const iptal = () => {
+      cocuk.kill();
+      bitir(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
+    };
+    if (sinyal?.aborted) iptal();
+    else sinyal?.addEventListener("abort", iptal, { once: true });
+    cocuk.stdout.on("data", (parca) => stdout.push(parca));
+    cocuk.on("error", (hata) => bitir(hata));
+    cocuk.on("close", () => {
+      try {
+        const json = jsonAyikla(Buffer.concat(stdout).toString("utf8"));
+        bitir(null, yanitNesnesi(durumTahmin(json), json));
+      } catch {
+        bitir(Object.assign(new Error("Tarayıcı lisans sayfasını açamadı."), { code: "TARAYICI" }));
+      }
+    });
+  });
+}
+
+async function lisansGet(adres, secenek, sinyal) {
+  const bekleme = bulutBekleme(secenek);
+  let yanit;
+  let sonHata;
+  const curlDene = secenek.tasima !== "node" && curlProgrami();
+  if (curlDene) {
+    const kipler = String(adres).startsWith("https:") ? ["varsayilan", "v6", "v4"] : [""];
+    for (const kip of kipler) {
+      try {
+        yanit = await bulutPostCurl(adres, "", sinyal, bekleme, kip, "GET");
+        sonHata = null;
+        break;
+      } catch (error) {
+        if (error?.name === "AbortError" || error?.code === "ABORT_ERR") throw error;
+        sonHata = error;
+      }
+    }
+  }
+  if (!yanit) {
+    try {
+      yanit = await bulutGetNode(adres, sinyal, 6);
+    } catch (error) {
+      if (error?.name === "AbortError" || error?.code === "ABORT_ERR") throw error;
+      try {
+        yanit = await bulutGetNode(adres, sinyal, 4);
+      } catch (ikinci) {
+        if (ikinci?.name === "AbortError" || ikinci?.code === "ABORT_ERR") throw ikinci;
+        sonHata = sonHata || ikinci;
+      }
+    }
+  }
+  if (!yanit) {
+    try {
+      yanit = await bulutGetTarayici(adres, sinyal, bekleme);
+    } catch (error) {
+      if (error?.code !== "TARAYICI_YOK") sonHata = error;
+    }
+  }
+  if (!yanit) throw sonHata || Object.assign(new Error("Lisans sunucusuna ulaşılamadı."), { code: "GET" });
+  if (String(yanit.metin || "").trim() === "Veresiye lisans") {
+    const hata = new Error("Veresiye lisans");
+    hata.code = "ESKI_GET";
+    throw hata;
+  }
+  return yanit;
+}
+
+export function bulutGetAdresi(adres, govde) {
+  const veri = typeof govde === "string" ? JSON.parse(govde) : govde;
+  const url = new URL(adres);
+  url.searchParams.set("numara", String(veri?.numara || ""));
+  url.searchParams.set("parmakIzi", String(veri?.parmakIzi || ""));
+  if (veri?.firma) url.searchParams.set("firma", String(veri.firma));
+  return url.href;
+}
+
+async function lisansIstegi(adres, govde, secenek, sinyal) {
+  if (secenek.fetch) {
+    return secenek.fetch(adres, {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
+      body: govde,
+      signal: sinyal,
+    });
+  }
+  if (secenek.tasima !== "node" && curlProgrami()) {
+    const kipler = String(adres).startsWith("https:") ? ["varsayilan", "v6", "v4"] : ["v4"];
+    let sonHata;
+    for (const kip of kipler) {
+      try {
+        return await bulutPostCurl(adres, govde, sinyal, bulutBekleme(secenek), kip);
+      } catch (error) {
+        if (error?.name === "AbortError" || error?.code === "ABORT_ERR") throw error;
+        sonHata = error;
+        if (error?.code === "CURL_YOK" || error?.code === "ENOENT" || sinyal?.aborted) break;
+      }
+    }
+    if (sonHata && sonHata.code !== "CURL_YOK" && sonHata.code !== "ENOENT") throw sonHata;
+  }
+  return bulutPostNode(adres, govde, sinyal);
+}
+
+export function bulutIstegiHazirla(numara, secenek = {}) {
+  const ham = String(numara || "").trim();
+  const yazi = ham.startsWith("{") ? ham : ham.toUpperCase();
+  if (!BULUT_NUMARASI.test(yazi)) return { hata: "Lisans numarası geçersiz." };
+  const adres = secenek.adres ?? lisansOkumaAdresi(secenek.env || process.env);
+  if (!adres) return { hata: "Lisans sunucusu tanımlı değil." };
+  const parmak = Object.hasOwn(secenek, "parmakIzi") ? secenek.parmakIzi : buBilgisayarParmakIzi();
+  const govde = JSON.stringify({
+    numara: yazi,
+    parmakIzi: parmak || "",
+    ...(String(secenek.firma || "").trim() ? { firma: String(secenek.firma).trim() } : {}),
+  });
+  return { adres, govde, numara: yazi, adresGet: bulutGetAdresi(adres, govde) };
+}
+
+function bulutYanitNesnesi(yanit) {
+  if (yanit?.hata) {
+    const hata = new Error(String(yanit.hata));
+    hata.code = String(yanit.kod || "EDGE");
+    throw hata;
+  }
+  const metin = String(yanit?.metin || "");
+  if (metin.length > 65536) {
+    const hata = new Error("Buluttan gelen lisans yanıtı okunamadı.");
+    hata.code = "LISANS_BELGE";
+    throw hata;
+  }
+  return yanitNesnesi(Number(yanit?.durum) || 0, metin);
 }
 
 async function bulutOku(numara, secenek) {
   const yazi = String(numara || "").trim();
   if (!BULUT_NUMARASI.test(yazi)) return null;
-  const adres = secenek.adres ?? bulutAdresi(secenek.env || process.env);
+  const adres = secenek.adres ?? lisansOkumaAdresi(secenek.env || process.env);
   if (!adres) return null;
+  const okuma = okumaSecenek(adres, secenek);
   const parmak = Object.hasOwn(secenek, "parmakIzi") ? secenek.parmakIzi : buBilgisayarParmakIzi();
   const kontrol = new AbortController();
   const zaman = setTimeout(() => kontrol.abort(), bulutBekleme(secenek));
-  let yanit;
-  try {
-    yanit = await (secenek.fetch || fetch)(adres, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
-      body: JSON.stringify({
+  const govde = JSON.stringify({
         numara: yazi,
         parmakIzi: parmak || "",
         ...(String(secenek.firma || "").trim() ? { firma: String(secenek.firma).trim() } : {}),
-      }),
-      signal: kontrol.signal,
-    });
+  });
+  let sonuc;
+  try {
+    let yanit = null;
+    let tarayiciHatasi = null;
+    const pencereHata = Boolean(secenek.bulutYanit?.hata);
+    const eskiPencere = String(secenek.bulutYanit?.metin || "").trim() === "Veresiye lisans" && !pencereHata;
+    const pencereGovde = Boolean(secenek.bulutYanit) && !pencereHata && !eskiPencere;
+    const gercekTarayici = !secenek.fetch && secenek.baglantiYeniden && resmiLisansAdresi(adres);
+    if (pencereGovde) yanit = bulutYanitNesnesi(secenek.bulutYanit);
+    else if (pencereHata && !gercekTarayici) yanit = bulutYanitNesnesi(secenek.bulutYanit);
+    if (!yanit && gercekTarayici) {
+      try {
+        yanit = await bulutGetGorunur(bulutGetAdresi(adres, govde), kontrol.signal, bulutBekleme(secenek));
+      } catch (error) {
+        if (error?.name === "AbortError" || error?.code === "ABORT_ERR") throw error;
+        if (error?.code !== "TARAYICI_YOK") tarayiciHatasi = error;
+      }
+    }
+    if (!yanit && tarayiciHatasi) throw tarayiciHatasi;
+    if (!yanit && !secenek.fetch && !pencereGovde) {
+      try {
+        yanit = await lisansGet(bulutGetAdresi(adres, govde), secenek, kontrol.signal);
+      } catch (error) {
+        if (error?.name === "AbortError" || error?.code === "ABORT_ERR") throw error;
+        yanit = null;
+      }
+    }
+    if (!yanit) yanit = await lisansIstegi(adres, govde, secenek, kontrol.signal);
+    let veri = {};
+    try {
+      veri = await yanit.json();
+    } catch {
+      const hata = new Error("Buluttan gelen lisans yanıtı okunamadı.");
+      hata.code = "LISANS_BELGE";
+      throw hata;
+    }
+    const bulutMesaji = String(veri?.hata || "").trim();
+    if (yanit.status === 404) sonuc = { tur: "yok" };
+    else if (yanit.status === 410) sonuc = { tur: "kaldirildi", govde: veri };
+    else if (yanit.status === 409) sonuc = { tur: "baska", govde: veri };
+    else if (yanit.status === 429) sonuc = { tur: "ret", mesaj: bulutMesaji || "Çok fazla deneme. Biraz sonra yeniden deneyin." };
+    else if (!yanit.ok) sonuc = { tur: "http", durum: yanit.status, mesaj: bulutMesaji };
+    else sonuc = { tur: "belge", zarf: provaOkumaAdresiMi(adres) ? zarfiAyikla(veri) : veri };
   } finally {
     clearTimeout(zaman);
   }
-  if (yanit.status === 404) {
-    if (secenek.yenidenDene) return null;
+  if (sonuc.tur === "yok") {
+    if (secenek.yenidenDene || secenek.bulutYanit) {
+      const hata = new Error("Bu lisans numarası bulutta yok. Numarayı kontrol edin.");
+      hata.code = "LISANS_YOK";
+      throw hata;
+    }
     await new Promise((resolve) => setTimeout(resolve, 800));
     return bulutOku(numara, { ...secenek, yenidenDene: true });
   }
-  if (yanit.status === 410) {
-    const govde = await yanit.json().catch(() => ({}));
-    throw new LisansKaldirildi(govde?.hata || KALDIRILDI_MESAJI);
-  }
-  if (yanit.status === 409) {
-    const govde = await yanit.json().catch(() => ({}));
-    throw new LisansBaskaBilgisayar(govde?.hata || BASKA_BILGISAYAR_MESAJI);
-  }
-  if (!yanit.ok) {
-    const hata = new Error("Lisans sunucusuna ulaşılamadı.");
-    hata.code = `HTTP ${yanit.status}`;
+  if (sonuc.tur === "kaldirildi") throw new LisansKaldirildi(sonuc.govde?.hata || KALDIRILDI_MESAJI);
+  if (sonuc.tur === "baska") throw new LisansBaskaBilgisayar(sonuc.govde?.hata || BASKA_BILGISAYAR_MESAJI);
+  if (sonuc.tur === "ret") {
+    const hata = new Error(sonuc.mesaj);
+    hata.code = "LISANS_RET";
     throw hata;
   }
-  const zarf = await yanit.json();
-  if (!zarfGecerliMi(zarf) || zarf.icerik.lisans_no !== yazi) return null;
-  if (!belgeDogrula(zarf, secenek).gecerli) return null;
+  if (sonuc.tur === "http") {
+    const hata = new Error(sonuc.mesaj || "Lisans sunucusuna ulaşılamadı.");
+    hata.code = `HTTP ${sonuc.durum}`;
+    throw hata;
+  }
+  const zarf = sonuc.zarf;
+  if (!zarfGecerliMi(zarf) || zarf.icerik.lisans_no !== yazi) {
+    const hata = new Error("Buluttan gelen lisans belgesi doğrulanamadı.");
+    hata.code = "LISANS_BELGE";
+    throw hata;
+  }
+  const dogrulama = belgeDogrula(zarf, okuma);
+  if (!dogrulama.gecerli) {
+    const hata = new Error(dogrulama.neden || "Lisans belgesi geçersiz.");
+    hata.code = "LISANS_BELGE";
+    throw hata;
+  }
   return zarf;
+}
+
+function lisansKarari(error) {
+  return error?.code === "LISANS_YOK" || error?.code === "LISANS_BELGE" || error?.code === "LISANS_RET";
 }
 
 export async function buluttanBelge(numara, secenek = {}) {
   try {
     return await bulutOku(numara, secenek);
   } catch (error) {
-    if (error instanceof LisansKaldirildi || error instanceof LisansBaskaBilgisayar || !secenek.baglantiYeniden || secenek.baglantiDenendi) throw error;
+    if (error instanceof LisansKaldirildi || error instanceof LisansBaskaBilgisayar || lisansKarari(error) || !secenek.baglantiYeniden || secenek.baglantiDenendi) throw error;
     return buluttanBelge(numara, { ...secenek, baglantiDenendi: true });
   }
 }
@@ -701,6 +1386,7 @@ export async function lisansBelgesiYenile(secenek = {}) {
       lisansDosyalariniTemizle(klasor);
       return { yenilendi: false, temizlendi: true, hata: error.message };
     }
+    if (lisansKarari(error)) return { yenilendi: false };
     return { yenilendi: false, cevrimdisi: true };
   }
   if (!uzak?.icerik) return { yenilendi: false };
@@ -822,12 +1508,7 @@ export async function lisansKaldirmayiBildir(bildirim, secenek = {}) {
   const kontrol = new AbortController();
   const zaman = setTimeout(() => kontrol.abort(), secenek.zamanAsimiMs || 8000);
   try {
-    const yanit = await (secenek.fetch || fetch)(adres, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
-      body: JSON.stringify({ numara, imza }),
-      signal: kontrol.signal,
-    });
+    const yanit = await lisansIstegi(adres, JSON.stringify({ numara, imza }), secenek, kontrol.signal);
     if (yanit.status === 200) return { bildirildi: true };
     const tur = String(yanit.headers?.get?.("content-type") || "");
     if (yanit.status === 404 && tur.includes("json")) return { bildirildi: false, yok: true };
@@ -868,17 +1549,23 @@ export async function aktivasyonGetir(metin, secenek = {}) {
   const ham = String(metin || "").trim();
   const yazi = ham.startsWith("{") ? ham : ham.toUpperCase();
   if (!BULUT_NUMARASI.test(yazi)) return iptalMesaji(aktiveEt(yazi, secenek));
+  const adres = secenek.adres ?? lisansOkumaAdresi(secenek.env || process.env);
+  const okuma = okumaSecenek(adres, { ...secenek, adres });
   let cevrimdisi = false;
   let baglantiMesaji = "";
   try {
     const uzak = await buluttanBelge(yazi, {
-      ...secenek,
-      zamanAsimiMs: secenek.zamanAsimiMs || BULUT_BEKLEME_MS,
+      ...okuma,
+      zamanAsimiMs: secenek.zamanAsimiMs || 20000,
       baglantiYeniden: true,
     });
-    if (uzak) return iptalMesaji(aktiveEt(JSON.stringify(uzak), secenek));
+    if (uzak) return iptalMesaji(aktiveEt(JSON.stringify(uzak), okuma));
   } catch (error) {
     if (error instanceof LisansKaldirildi || error instanceof LisansBaskaBilgisayar) throw error;
+    if (lisansKarari(error)) return { tamam: false, hata: error.message };
+    if (secenek.bulutYanit && !secenek.fetch && !secenek.getDenendi && error?.code !== "TARAYICI") {
+      return aktivasyonGetir(metin, { ...secenek, bulutYanit: undefined, getDenendi: true });
+    }
     cevrimdisi = true;
     baglantiMesaji = baglantiHatasi(error);
   }
@@ -922,12 +1609,7 @@ export async function basvuruGonder(alanlar, secenek = {}) {
   const kontrol = new AbortController();
   const zaman = setTimeout(() => kontrol.abort(), secenek.zamanAsimiMs || 8000);
   try {
-    const yanit = await (secenek.fetch || fetch)(adres, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": `Veresiye/${APP_VERSION}` },
-      body: JSON.stringify(govde),
-      signal: kontrol.signal,
-    });
+    const yanit = await lisansIstegi(adres, JSON.stringify(govde), secenek, kontrol.signal);
     if (yanit.status !== 200) return { gonderildi: false, bekliyor: true };
     try { fs.rmSync(dosya, { force: true }); } catch { /* yeniden denenecek */ }
     return { gonderildi: true, bekliyor: false };

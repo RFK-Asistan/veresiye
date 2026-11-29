@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { tcGecerli, tcListesi, tcYazi } from "./tc.js";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
@@ -10,11 +11,27 @@ const DAILY_NAME = /^veresiye-gunluk-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:
 const MANUAL_NAME = /^veresiye-elle-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:--(.+))?\.db$/;
 const LEGACY_DAILY = /^veresiye-(\d{4}-\d{2}-\d{2})\.db$/;
 const LEGACY_MANUAL = /^veresiye-(\d{4}-\d{2}-\d{2})-(\d{4})-elle\.db$/;
-const SAFETY_NAME = /^veresiye-(?:guncelleme|sema|geri-yukleme)-.+\.db$/;
 const UPDATE_NAME = /^veresiye-(?:guncelleme|sema)-.+\.db$/;
 const RESTORE_NAME = /^veresiye-geri-yukleme-.+\.db$/;
 const UNINSTALL_NAME = /^veresiye-kaldirma-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:--(.+))?\.db$/;
+const ESKI_ZAMAN = /^(?:veresiye-gunluk|veresiye-elle|veresiye-kaldirma)-(\d{4}-\d{2}-\d{2})-(\d{6})(?:-(\d{2}))?(?:--(.+))?\.db$/;
 const RESTORE_CATEGORIES = new Set(["daily", "manual", "update", "legacy", "restore", "uninstall"]);
+
+function okunurAd(yol) {
+  const guvenli = yol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^.+_\\d{2}\\.\\d{2}\\.\\d{4}_\\d{2}\\.\\d{2}_veresiye yedek_${guvenli}(?:_\\d{2})?\\.db$`);
+}
+
+function ikiAd(eski, yol) {
+  return new RegExp(`${eski.source}|${okunurAd(yol).source}`);
+}
+
+const GUNLUK_AD = ikiAd(DAILY_NAME, "günlük");
+const ELLE_AD = ikiAd(MANUAL_NAME, "elle");
+const KALDIRMA_AD = ikiAd(UNINSTALL_NAME, "kaldırma");
+const GUNCELLEME_AD = ikiAd(UPDATE_NAME, "güncelleme");
+const GERI_AD = ikiAd(RESTORE_NAME, "geri yükleme");
+const OKUNUR_ZAMAN = /^(.+)_(\d{2})\.(\d{2})\.(\d{4})_(\d{2})\.(\d{2})_veresiye yedek_(elle|günlük|kaldırma|güncelleme|geri yükleme)(?:_(\d{2}))?\.db$/;
 
 export function backupFolders(dir) {
   return {
@@ -72,6 +89,93 @@ export function firmaDosyaParcasi(firma) {
   return String(firma || "").replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
 }
 
+function zamanOku(name) {
+  const eski = ESKI_ZAMAN.exec(name);
+  if (eski) {
+    const saat = eski[2];
+    return {
+      date: eski[1],
+      time: `${saat.slice(0, 2)}:${saat.slice(2, 4)}:${saat.slice(4, 6)}`,
+      stamp: `${eski[1]}-${eski[2]}${eski[3] || ""}`,
+    };
+  }
+  const yeni = OKUNUR_ZAMAN.exec(name);
+  if (yeni) {
+    const gun = yeni[2];
+    const ay = yeni[3];
+    const yil = yeni[4];
+    const saat = yeni[5];
+    const dakika = yeni[6];
+    const sira = yeni[8] || "";
+    return {
+      date: `${yil}-${ay}-${gun}`,
+      time: `${saat}:${dakika}`,
+      stamp: `${yil}-${ay}-${gun}-${saat}${dakika}${sira}`,
+    };
+  }
+  const legacyDaily = LEGACY_DAILY.exec(name);
+  if (legacyDaily) return { date: legacyDaily[1], time: "", stamp: legacyDaily[1] };
+  const legacyManual = LEGACY_MANUAL.exec(name);
+  if (legacyManual) {
+    const saat = legacyManual[2];
+    return {
+      date: legacyManual[1],
+      time: `${saat.slice(0, 2)}:${saat.slice(2, 4)}`,
+      stamp: `${legacyManual[1]}-${saat}`,
+    };
+  }
+  return null;
+}
+
+export function yedekIcindekiAyar(file, anahtar) {
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(anahtar);
+    return row ? String(row.value || "") : "";
+  } catch {
+    return "";
+  } finally {
+    try { db?.close(); } catch { /* kapalı */ }
+  }
+}
+
+export function yedekIcindekiTc(file) {
+  return yedekIcindekiAyar(file, "sahip_tc");
+}
+
+export function yedekteTcYaz(file, eskiTc, yeniTc) {
+  const eski = tcYazi(eskiTc);
+  const yeni = tcYazi(yeniTc);
+  if (!tcGecerli(eski) || !tcGecerli(yeni) || eski === yeni) return false;
+  let db;
+  try {
+    db = new DatabaseSync(file);
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'sahip_tc'").get();
+    if (!row || tcYazi(row.value) !== eski) return false;
+    const onceki = db.prepare("SELECT value FROM settings WHERE key = 'sahip_tc_onceki'").get();
+    const liste = new Set(tcListesi(onceki?.value || ""));
+    liste.add(eski);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('sahip_tc', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(yeni);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('sahip_tc_onceki', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run([...liste].join(","));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { db?.close(); } catch { /* kapalı */ }
+  }
+}
+
+export function yedekKlasorundeTcGuncelle(dir, eskiTc, yeniTc) {
+  const catalog = listBackupCatalog(dir);
+  const dosyalar = ["daily", "manual", "update", "restore", "legacy", "uninstall"].flatMap((ad) => catalog[ad] || []);
+  let adet = 0;
+  for (const dosya of dosyalar) {
+    if (dosya.file && yedekteTcYaz(dosya.file, eskiTc, yeniTc)) adet += 1;
+  }
+  return adet;
+}
+
 export function yedekIcindekiFirma(file) {
   let db;
   try {
@@ -94,16 +198,16 @@ function firmaAyar(db) {
   }
 }
 
-export function uniqueBackupFile(folder, prefix, date = new Date(), firma = "") {
+export function uniqueBackupFile(folder, yol, date = new Date(), firma = "") {
   fs.mkdirSync(folder, { recursive: true });
   const time = clock(date);
-  const stamp = `${time.date}-${time.hour}${time.minute}${time.second}`;
-  const parca = firmaDosyaParcasi(firma);
-  const ek = parca ? `--${parca}` : "";
+  const [yil, ay, gun] = time.date.split("-");
+  const parca = firmaDosyaParcasi(firma) || "Veresiye";
+  const govde = `${parca}_${gun}.${ay}.${yil}_${time.hour}.${time.minute}_veresiye yedek_${yol}`;
   let extra = 0;
   while (extra < 100) {
-    const suffix = extra === 0 ? "" : `-${String(extra).padStart(2, "0")}`;
-    const name = `${prefix}-${stamp}${suffix}${ek}.db`;
+    const suffix = extra === 0 ? "" : `_${String(extra + 1).padStart(2, "0")}`;
+    const name = `${govde}${suffix}.db`;
     const file = path.join(folder, name);
     if (!fs.existsSync(file) && !fs.existsSync(`${file}.yaziliyor`)) {
       return { name, file, date: time.date, time: clockText(time) };
@@ -173,10 +277,10 @@ function namedFiles(folder, pattern) {
 export function rotateDaily(dir, keep, now = new Date()) {
   const folder = backupFolders(dir).daily;
   const today = istanbulToday(now);
-  const files = namedFiles(folder, DAILY_NAME).map((name) => {
-    const match = DAILY_NAME.exec(name);
-    return { name, date: match[1], stamp: `${match[1]}-${match[2]}${match[3] || ""}` };
-  }).sort((a, b) => a.stamp.localeCompare(b.stamp) || a.name.localeCompare(b.name));
+  const files = namedFiles(folder, GUNLUK_AD).map((name) => {
+    const zaman = zamanOku(name);
+    return { name, date: zaman?.date || "", stamp: zaman?.stamp || name };
+  }).filter((file) => file.date).sort((a, b) => a.stamp.localeCompare(b.stamp) || a.name.localeCompare(b.name));
   const fresh = [];
   for (const file of files) {
     if (daysBetween(file.date, today) > keep.days) fs.rmSync(path.join(folder, file.name));
@@ -195,9 +299,9 @@ export function rotateScheduled(dir, keep = { days: 30, dailyCount: 30 }, now = 
 
 export function rotateManual(dir, keep = 10) {
   const folder = backupFolders(dir).manual;
-  const files = namedFiles(folder, MANUAL_NAME).map((name) => {
-    const match = MANUAL_NAME.exec(name);
-    return { name, stamp: `${match[1]}-${match[2]}${match[3] || ""}` };
+  const files = namedFiles(folder, ELLE_AD).map((name) => {
+    const zaman = zamanOku(name);
+    return { name, stamp: zaman?.stamp || name };
   }).sort((a, b) => a.stamp.localeCompare(b.stamp) || a.name.localeCompare(b.name));
   while (files.length > keep) {
     const oldest = files.shift();
@@ -214,7 +318,7 @@ export function scheduledBackupPlan(dir, settings, now = new Date()) {
   if (!missedDue && !last && !isBackupTime(now)) return { run: false, slot, file: "", waiting: true };
   const due = missedDue ? missed : slot;
   if (!missedDue && last === slot) return { run: false, slot, file: "", waiting: false };
-  const target = uniqueBackupFile(backupFolders(dir).daily, "veresiye-gunluk", now, settings.get("firma_adi") || "");
+  const target = uniqueBackupFile(backupFolders(dir).daily, "günlük", now, settings.get("firma_adi") || "");
   return { run: true, slot: due, file: target.file, name: target.name, waiting: false };
 }
 
@@ -253,13 +357,13 @@ export function copyDatabaseFile(source, dest) {
   });
 }
 
-export function manualBackupName(dir, now = new Date()) {
-  return uniqueBackupFile(backupFolders(dir).manual, "veresiye-elle", now);
+export function manualBackupName(dir, now = new Date(), firma = "") {
+  return uniqueBackupFile(backupFolders(dir).manual, "elle", now, firma);
 }
 
 export function writeManualBackup(db, dir, now = new Date()) {
   ensureBackupFolders(dir);
-  const target = uniqueBackupFile(backupFolders(dir).manual, "veresiye-elle", now, firmaAyar(db));
+  const target = uniqueBackupFile(backupFolders(dir).manual, "elle", now, firmaAyar(db));
   vacuumInto(db, target.file);
   rotateManual(dir);
   return target.name;
@@ -467,7 +571,7 @@ function recoveryArtifacts(target, backupDir) {
 function newestSafetyCopies(backupDir) {
   if (!backupDir) return [];
   const folder = backupFolders(backupDir).restore;
-  return namedFiles(folder, RESTORE_NAME)
+  return namedFiles(folder, GERI_AD)
     .map((name) => ({ name, file: path.join(folder, name), mtime: fs.statSync(path.join(folder, name)).mtimeMs }))
     .sort((left, right) => right.name.localeCompare(left.name) || right.mtime - left.mtime);
 }
@@ -555,11 +659,11 @@ export function assertRestoreSource(dir, category, name) {
   const folders = backupFolders(dir);
   const uninstallDir = uninstallBackupDir();
   const rules = {
-    daily: { folder: folders.daily, pattern: DAILY_NAME },
-    manual: { folder: folders.manual, pattern: MANUAL_NAME },
-    update: { folder: folders.safety, pattern: UPDATE_NAME },
-    restore: { folder: folders.restore, pattern: RESTORE_NAME },
-    uninstall: { folder: uninstallDir, pattern: UNINSTALL_NAME },
+    daily: { folder: folders.daily, pattern: GUNLUK_AD },
+    manual: { folder: folders.manual, pattern: ELLE_AD },
+    update: { folder: folders.safety, pattern: GUNCELLEME_AD },
+    restore: { folder: folders.restore, pattern: GERI_AD },
+    uninstall: { folder: uninstallDir, pattern: KALDIRMA_AD },
     legacy: { folder: dir, pattern: null },
   };
   const rule = rules[label];
@@ -606,7 +710,7 @@ export function restoreFromClosedFile({
     throw error;
   }
   const archivedPrevious = archiveExistingPrevious(dataFile);
-  const safety = uniqueBackupFile(backupFolders(backupDir).restore, "veresiye-geri-yukleme", new Date(), yedekIcindekiFirma(dataFile));
+  const safety = uniqueBackupFile(backupFolders(backupDir).restore, "geri yükleme", new Date(), yedekIcindekiFirma(dataFile));
   copyVerifiedDatabase(dataFile, safety.file);
   quarantineRestoreTemps(dataFile);
   let selected;
@@ -666,29 +770,16 @@ function fileRows(folder, pattern, kind) {
 
 function describeBackup(file, name, kind) {
   const stat = fs.statSync(file);
-  const daily = DAILY_NAME.exec(name);
-  const manual = MANUAL_NAME.exec(name);
-  const uninstall = UNINSTALL_NAME.exec(name);
-  const legacyDaily = LEGACY_DAILY.exec(name);
-  const legacyManual = LEGACY_MANUAL.exec(name);
-  let date = "";
-  let time = "";
-  if (daily || manual || uninstall) {
-    const match = daily || manual || uninstall;
-    date = match[1];
-    time = `${match[2].slice(0, 2)}:${match[2].slice(2, 4)}:${match[2].slice(4, 6)}`;
-  } else if (legacyDaily) {
-    date = legacyDaily[1];
-  } else if (legacyManual) {
-    date = legacyManual[1];
-    time = `${legacyManual[2].slice(0, 2)}:${legacyManual[2].slice(2, 4)}`;
-  }
+  const zaman = zamanOku(name);
+  let date = zaman?.date || "";
+  let time = zaman?.time || "";
   if (!time) {
     const part = istanbulParts(stat.mtime);
     time = `${String(part.hour).padStart(2, "0")}:${String(part.minute).padStart(2, "0")}`;
   }
   return {
     name,
+    file,
     kind,
     bytes: stat.size,
     mtime: stat.mtime.toISOString(),
@@ -710,17 +801,17 @@ export function listBackupCatalog(dir) {
     return [];
   });
   const update = [
-    ...fileRows(folders.safety, UPDATE_NAME, "update"),
-    ...rootFiles.filter((name) => UPDATE_NAME.test(name)).map((name) => describeBackup(path.join(dir, name), name, "update")),
+    ...fileRows(folders.safety, GUNCELLEME_AD, "update"),
+    ...rootFiles.filter((name) => UPDATE_NAME.test(name) || okunurAd("güncelleme").test(name)).map((name) => describeBackup(path.join(dir, name), name, "update")),
   ];
-  const restore = fileRows(folders.restore, RESTORE_NAME, "restore");
+  const restore = fileRows(folders.restore, GERI_AD, "restore");
   const uninstallDir = uninstallBackupDir();
-  const uninstall = uninstallDir ? fileRows(uninstallDir, UNINSTALL_NAME, "uninstall") : [];
+  const uninstall = uninstallDir ? fileRows(uninstallDir, KALDIRMA_AD, "uninstall") : [];
   const byNewest = (left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`) || right.mtime.localeCompare(left.mtime);
   const safety = [...update, ...restore];
   return {
-    daily: fileRows(folders.daily, DAILY_NAME, "daily").sort(byNewest),
-    manual: fileRows(folders.manual, MANUAL_NAME, "manual").sort(byNewest),
+    daily: fileRows(folders.daily, GUNLUK_AD, "daily").sort(byNewest),
+    manual: fileRows(folders.manual, ELLE_AD, "manual").sort(byNewest),
     update: update.sort(byNewest),
     restore: restore.sort(byNewest),
     safety: safety.sort(byNewest),

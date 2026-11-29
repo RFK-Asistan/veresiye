@@ -9,7 +9,7 @@ test("hasta duzelt modalinda enter kaydetmeye gider", () => {
   assert.match(page, /id="edit-note"/);
   assert.match(page, /id="edit-address"/);
   assert.match(page, /Hasta Hatırlama Notu/);
-  assert.match(page, /const body = \{ note, address \}/);
+  assert.match(page, /const body = \{ note, address, tc:/);
 });
 
 test("yeni hasta modalinda enter kart acmaya gider", () => {

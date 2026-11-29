@@ -1,0 +1,12 @@
+{
+  "name": "veresiye-lisans-yeni",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-21",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "veresiye-lisans-yeni-db",
+      "database_id": "d7723bc3-6325-4b80-8e04-9a1f62b98cf5"
+    }
+  ]
+}

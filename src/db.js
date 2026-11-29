@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { dayBounds, fold, istanbulToday } from "../public/format.js";
-import { vacuumInto } from "./backup.js";
+import { uniqueBackupFile, vacuumInto } from "./backup.js";
 import { SCHEMA_VERSION } from "./version.js";
 
 const TEMPLATES = [
@@ -13,6 +13,18 @@ const TEMPLATES = [
   "OTC",
   "Dermokozmetik",
 ];
+
+function ensureHastaTc(db) {
+  const tablo = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'customers'").get();
+  if (!tablo) return;
+  ensureColumn(db, "customers", "tc", "ALTER TABLE customers ADD COLUMN tc TEXT NOT NULL DEFAULT ''");
+}
+
+function ensureYakinTc(db) {
+  const tablo = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'family_members'").get();
+  if (!tablo) return;
+  ensureColumn(db, "family_members", "tc", "ALTER TABLE family_members ADD COLUMN tc TEXT NOT NULL DEFAULT ''");
+}
 
 function ensureColumn(db, table, name, statement) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -51,12 +63,15 @@ export function assertDatabaseHealthy(db) {
   return "ok";
 }
 
-function backupSchema(db, dir, fromVersion) {
-  fs.mkdirSync(dir, { recursive: true });
-  const dest = path.join(dir, "Guncelleme", `veresiye-sema-${fromVersion}-oncesi-${Date.now()}.db`);
+function backupSchema(db, dir) {
+  let firma = "";
+  try {
+    firma = db.prepare("SELECT value FROM settings WHERE key = 'firma_adi'").get()?.value || "";
+  } catch { /* eski dosyada ayar tablosu yok */ }
+  const dest = uniqueBackupFile(path.join(dir, "Guncelleme"), "güncelleme", new Date(), firma);
   checkpointDatabase(db);
-  vacuumInto(db, dest);
-  return dest;
+  vacuumInto(db, dest.file);
+  return dest.file;
 }
 
 export function applyMigrations(db, steps, target = SCHEMA_VERSION) {
@@ -101,7 +116,7 @@ export function openDatabase(file, options = {}) {
     }
     if (existed && current < SCHEMA_VERSION) {
       if (!options.backupDir) throw new Error("Şema yedeği için klasör gerekli.");
-      backupSchema(db, options.backupDir, current);
+      backupSchema(db, options.backupDir);
     }
     applyMigrations(db, [
       { version: 1, up: baseline },
@@ -109,6 +124,13 @@ export function openDatabase(file, options = {}) {
       { version: 3, up: addIsletmeAlanlari },
       { version: 4, up: addPasifGoruldu },
     ]);
+    ensureDefaultTemplates(db);
+    ensureAktarimTablosu(db);
+    ensureAktifTablosu(db);
+    ensurePasifGecmisi(db);
+    ensureHastaTc(db);
+    ensureYakinTc(db);
+    ensureVadeGizle(db);
     if (existed && options.skipIntegrityCheck !== true) assertDatabaseHealthy(db);
     return db;
   } catch (error) {
@@ -345,6 +367,23 @@ function baseline(db) {
   }
 }
 
+function ensureDefaultTemplates(db) {
+  const tablo = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'templates'").get();
+  if (!tablo) return;
+  const existing = new Set(db.prepare("SELECT label_fold FROM templates").all().map((row) => row.label_fold));
+  const insert = db.prepare(
+    "INSERT INTO templates (label, label_fold, sort_order, active, created_at) VALUES (?, ?, ?, 1, ?)"
+  );
+  const now = new Date().toISOString();
+  let order = Number(db.prepare("SELECT COALESCE(MAX(sort_order), 0) AS n FROM templates").get().n);
+  for (const label of TEMPLATES) {
+    const folded = fold(label);
+    if (existing.has(folded)) continue;
+    order += 1;
+    insert.run(label, folded, order, now);
+  }
+}
+
 export function renameMachineUsage(db, from, to) {
   db.prepare("UPDATE sessions SET machine = ? WHERE machine = ?").run(to, from);
   const rows = db.prepare("SELECT day FROM reminder_hides WHERE machine = ?").all(from);
@@ -407,6 +446,16 @@ export function setUserPassword(db, id, hash, salt) {
   db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hash, salt, id);
 }
 
+export function ownerKaliciGiris(db, id, row) {
+  const ad = String(row.username || "").trim();
+  if (ad.length < 3 || ad.length > 40) return { tamam: false, neden: "Kullanıcı adı en az 3 karakter olmalı." };
+  const cakisma = db.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ?").get(ad, id);
+  if (cakisma) return { tamam: false, neden: "Bu kullanıcı adı başka hesapta var." };
+  db.prepare("UPDATE users SET username = ?, password_hash = ?, password_salt = ? WHERE id = ?")
+    .run(ad, row.passwordHash, row.passwordSalt, id);
+  return { tamam: true };
+}
+
 export function setUserActive(db, id, active) {
   db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
 }
@@ -438,9 +487,9 @@ export function getSession(db, token) {
 export function insertCustomer(db, customer) {
   const info = db.prepare(`
     INSERT INTO customers (
-      name, name_fold, phone, note, note_fold, given_name, surname, address, address_fold,
+      name, name_fold, phone, note, note_fold, given_name, surname, address, address_fold, tc,
       created_at, created_by, created_by_name, machine, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     customer.name,
     fold(customer.name),
@@ -451,6 +500,7 @@ export function insertCustomer(db, customer) {
     customer.surname || "",
     customer.address || "",
     fold(customer.address || ""),
+    customer.tc || "",
     customer.createdAt,
     customer.userId,
     customer.userName,
@@ -469,10 +519,11 @@ export function updateCustomer(db, id, fields) {
   const givenName = fields.givenName ?? current.given_name ?? "";
   const surname = fields.surname ?? current.surname ?? "";
   const address = fields.address ?? current.address ?? "";
+  const tc = fields.tc ?? current.tc ?? "";
   db.prepare(`
     UPDATE customers
     SET name = ?, name_fold = ?, phone = ?, note = ?, note_fold = ?,
-        given_name = ?, surname = ?, address = ?, address_fold = ?, updated_at = ?
+        given_name = ?, surname = ?, address = ?, address_fold = ?, tc = ?, updated_at = ?
     WHERE id = ?
   `).run(
     name,
@@ -484,6 +535,7 @@ export function updateCustomer(db, id, fields) {
     surname,
     address,
     fold(address),
+    tc,
     new Date().toISOString(),
     id
   );
@@ -498,6 +550,7 @@ export function searchCustomers(db, query, limit = 200) {
   const folded = `%${fold(text).replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
   const digits = text.replace(/\D/g, "");
   const phoneLike = digits ? `%${digits}%` : folded;
+  const tcLike = digits ? `%${digits}%` : "";
   const rows = text
     ? db.prepare(`
         SELECT * FROM customers c
@@ -505,13 +558,15 @@ export function searchCustomers(db, query, limit = 200) {
            OR note_fold LIKE ? ESCAPE '\\'
            OR address_fold LIKE ? ESCAPE '\\'
            OR phone LIKE ?
-           OR EXISTS (
-             SELECT 1 FROM family_members f
-             WHERE f.customer_id = c.id AND f.name_fold LIKE ? ESCAPE '\\'
-           )
-        ORDER BY name_fold
-        LIMIT ?
-      `).all(folded, folded, folded, phoneLike, folded, limit)
+           OR (? <> '' AND tc LIKE ?)
+         OR EXISTS (
+           SELECT 1 FROM family_members f
+           WHERE f.customer_id = c.id
+             AND (f.name_fold LIKE ? ESCAPE '\\' OR (? <> '' AND f.tc LIKE ?))
+         )
+      ORDER BY name_fold
+      LIMIT ?
+    `).all(folded, folded, folded, phoneLike, digits, tcLike, folded, digits, tcLike, limit)
     : db.prepare("SELECT * FROM customers ORDER BY name_fold LIMIT ?").all(limit);
   const ids = rows.map((row) => row.id);
   const balances = balancesFor(db, ids);
@@ -536,6 +591,7 @@ function decorateCustomer(row, balances, members) {
     givenName: row.given_name || "",
     surname: row.surname || "",
     phone: row.phone,
+    tc: row.tc || "",
     note: row.note,
     address: row.address || "",
     createdAt: row.created_at,
@@ -617,13 +673,13 @@ function membersFor(db, ids) {
     const slice = ids.slice(index, index + 200);
     const marks = slice.map(() => "?").join(",");
     for (const row of db.prepare(`
-      SELECT id, customer_id, name, relation
+      SELECT id, customer_id, name, relation, tc
       FROM family_members
       WHERE customer_id IN (${marks})
       ORDER BY id
     `).all(...slice)) {
       const list = map.get(row.customer_id) || [];
-      list.push({ id: row.id, name: row.name, relation: row.relation });
+      list.push({ id: row.id, name: row.name, relation: row.relation, tc: row.tc || "" });
       map.set(row.customer_id, list);
     }
   }
@@ -632,14 +688,28 @@ function membersFor(db, ids) {
 
 export function addMember(db, member) {
   const info = db.prepare(`
-    INSERT INTO family_members (customer_id, name, name_fold, relation, created_at)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(member.customerId, member.name, fold(member.name), member.relation, member.createdAt);
+    INSERT INTO family_members (customer_id, name, name_fold, relation, tc, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(member.customerId, member.name, fold(member.name), member.relation, member.tc || "", member.createdAt);
   return Number(info.lastInsertRowid);
+}
+
+export function setMemberTc(db, id, tc) {
+  const row = findMember(db, id);
+  if (!row) return null;
+  db.prepare("UPDATE family_members SET tc = ? WHERE id = ?").run(tc || "", id);
+  return findMember(db, id);
 }
 
 export function findMember(db, id) {
   return plain(db.prepare("SELECT * FROM family_members WHERE id = ?").get(id));
+}
+
+export function deleteMember(db, id) {
+  const row = findMember(db, id);
+  if (!row) return null;
+  db.prepare("DELETE FROM family_members WHERE id = ?").run(id);
+  return row;
 }
 
 export function listTemplates(db) {
@@ -704,10 +774,17 @@ export function getMovement(db, id) {
 export function updateMovement(db, id, fields, expectedVersion) {
   const current = getMovement(db, id);
   if (!current || current.deleted_at) return false;
+  const olayTarihi = fields.olayTarihi === undefined ? current.olay_tarihi : fields.olayTarihi;
+  const tarihDegisti = fields.olayTarihi !== undefined && fields.olayTarihi !== (current.olay_tarihi || "");
   const info = db.prepare(`
     UPDATE movements SET
       member_id = ?, member_name = ?, content = ?,
       amount_kurus = ?, rounded_kurus = ?, rounding_kurus = ?, remind_on = ?,
+      olay_tarihi = ?,
+      geriye_goruldu = CASE
+        WHEN ? = 1 AND ? <> '' AND ? < substr(datetime(created_at, '+3 hours'), 1, 10) THEN 0
+        ELSE geriye_goruldu
+      END,
       version = version + 1
     WHERE id = ? AND version = ? AND deleted_at IS NULL
   `).run(
@@ -718,6 +795,10 @@ export function updateMovement(db, id, fields, expectedVersion) {
     fields.roundedKurus === undefined ? current.rounded_kurus : fields.roundedKurus,
     fields.roundingKurus === undefined ? current.rounding_kurus : fields.roundingKurus,
     fields.remindOn === undefined ? current.remind_on : fields.remindOn,
+    olayTarihi,
+    tarihDegisti ? 1 : 0,
+    olayTarihi || "",
+    olayTarihi || "",
     id,
     expectedVersion
   );
@@ -729,6 +810,18 @@ export function markDeleted(db, id, when, userName, expectedVersion) {
     "UPDATE movements SET deleted_at = ?, deleted_by_name = ?, version = version + 1 WHERE id = ? AND version = ? AND deleted_at IS NULL"
   ).run(when, userName, id, expectedVersion);
   return Number(info.changes) === 1;
+}
+
+export function listAnalizHareketleri(db, fromYmd, toYmd) {
+  const gun = "CASE WHEN olay_tarihi <> '' THEN olay_tarihi ELSE substr(created_at, 1, 10) END";
+  return db.prepare(`
+    SELECT customer_id, type, amount_kurus, rounded_kurus, ${gun} AS olay_tarihi
+    FROM movements
+    WHERE deleted_at IS NULL
+      AND type IN ('veresiye', 'tahsilat', 'iskonto')
+      AND ${gun} >= ?
+      AND ${gun} <= ?
+  `).all(fromYmd, toYmd).map(plain);
 }
 
 export function listMovements(db, customerId, fromIso, toIso) {
@@ -840,19 +933,33 @@ export function listAudit(db, fromIso, toIso, actions) {
   const clauses = [];
   const params = [];
   if (fromIso) {
-    clauses.push("at >= ?");
+    clauses.push("a.at >= ?");
     params.push(fromIso);
   }
   if (toIso) {
-    clauses.push("at < ?");
+    clauses.push("a.at < ?");
     params.push(toIso);
   }
   if (actions?.length) {
-    clauses.push(`action IN (${actions.map(() => "?").join(",")})`);
+    clauses.push(`a.action IN (${actions.map(() => "?").join(",")})`);
     params.push(...actions);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  return db.prepare(`SELECT * FROM audit_log ${where} ORDER BY at DESC, id DESC LIMIT 1000`).all(...params).map(plain);
+  return db.prepare(`
+    SELECT a.*,
+      CASE
+        WHEN m.type IN ('veresiye','tahsilat')
+         AND m.deleted_at IS NULL
+         AND m.olay_tarihi <> ''
+         AND m.olay_tarihi < substr(datetime(m.created_at, '+3 hours'), 1, 10)
+        THEN 1 ELSE 0
+      END AS geriye
+    FROM audit_log a
+    LEFT JOIN movements m ON a.entity = 'movement' AND a.entity_id = m.id
+    ${where}
+    ORDER BY a.at DESC, a.id DESC
+    LIMIT 5000
+  `).all(...params).map(plain);
 }
 
 export function totals(db, fromIso, toIso) {
@@ -1018,12 +1125,22 @@ export function dueReminders(db, today) {
   return rows.filter((row) => Number(balances.get(row.customer_id) || 0) > 0);
 }
 
-export function reminderHidden(db, machine, day) {
-  return Boolean(db.prepare("SELECT 1 AS n FROM reminder_hides WHERE machine = ? AND day = ?").get(machine, day));
+function ensureVadeGizle(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vade_gizle (
+      user_id INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      PRIMARY KEY (user_id, day)
+    );
+  `);
 }
 
-export function hideReminder(db, machine, day) {
-  db.prepare("INSERT OR REPLACE INTO reminder_hides (machine, day) VALUES (?, ?)").run(machine, day);
+export function reminderHidden(db, userId, day) {
+  return Boolean(db.prepare("SELECT 1 AS n FROM vade_gizle WHERE user_id = ? AND day = ?").get(userId, day));
+}
+
+export function hideReminder(db, userId, day) {
+  db.prepare("INSERT OR REPLACE INTO vade_gizle (user_id, day) VALUES (?, ?)").run(userId, day);
 }
 
 export function listTaskReminders(db, userId) {
@@ -1127,7 +1244,7 @@ export function countGeriye(db) {
 
 export function listGeriye(db) {
   return db.prepare(`
-    SELECT m.id, m.type, m.content, m.olay_tarihi, m.created_at, m.created_by_name, m.machine, m.amount_kurus, m.rounded_kurus,
+    SELECT m.id, m.type, m.content, m.icerik_notu, m.member_name, m.olay_tarihi, m.created_at, m.created_by_name, m.machine, m.amount_kurus, m.rounded_kurus,
            c.name AS customer_name
     FROM movements m
     JOIN customers c ON c.id = m.customer_id
@@ -1142,6 +1259,157 @@ export function listGeriye(db) {
 
 export function markGeriye(db, id) {
   db.prepare("UPDATE movements SET geriye_goruldu = 1 WHERE id = ?").run(id);
+}
+
+function ensureAktifTablosu(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS aktif_uyari (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      machine TEXT NOT NULL,
+      customer_id INTEGER NOT NULL,
+      customer_name TEXT NOT NULL,
+      ozet TEXT NOT NULL,
+      goruldu INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+}
+
+export function addAktifUyari(db, row) {
+  db.prepare(`
+    INSERT INTO aktif_uyari (at, user_name, machine, customer_id, customer_name, ozet, goruldu)
+    VALUES (?, ?, ?, ?, ?, ?, 0)
+  `).run(row.at, row.userName, row.machine, row.customerId, row.customerName, row.ozet);
+}
+
+export function countAktifUyari(db) {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM aktif_uyari WHERE goruldu = 0").get();
+  return Number(row?.n || 0);
+}
+
+export function listAktifUyari(db) {
+  return db.prepare(`
+    SELECT id, at, user_name, machine, customer_name, ozet
+    FROM aktif_uyari WHERE goruldu = 0
+    ORDER BY at, id
+  `).all().map(plain);
+}
+
+export function markAktifGoruldu(db, id) {
+  db.prepare("UPDATE aktif_uyari SET goruldu = 1 WHERE id = ?").run(id);
+}
+
+export function ensurePasifGecmisi(db) {
+  const tablo = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'audit_log'").get();
+  if (!tablo) return;
+  const rows = db.prepare(`
+    SELECT id, name, pasif_sebep, pasif_not, pasif_at, pasif_by_name
+    FROM customers WHERE pasif = 1 AND pasif_at <> ''
+  `).all();
+  const varMi = db.prepare("SELECT 1 AS n FROM audit_log WHERE action = 'pasif' AND entity = 'customer' AND entity_id = ?");
+  const yaz = db.prepare(`
+    INSERT INTO audit_log (
+      at, user_id, user_name, machine, action, entity, entity_id,
+      reason_code, reason_note, summary, before_json, after_json
+    ) VALUES (?, NULL, ?, '', 'pasif', 'customer', ?, NULL, '', ?, NULL, NULL)
+  `);
+  for (const row of rows) {
+    if (varMi.get(row.id)) continue;
+    const not = row.pasif_not ? ` · ${row.pasif_not}` : "";
+    yaz.run(row.pasif_at, row.pasif_by_name || "", row.id, `${row.name} pasife alındı. ${row.pasif_sebep || ""}${not}`);
+  }
+}
+
+function ensureAktarimTablosu(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS aktarim_uyari (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      machine TEXT NOT NULL,
+      kaynak_id INTEGER NOT NULL,
+      kaynak_ad TEXT NOT NULL,
+      hedef_id INTEGER NOT NULL,
+      hedef_ad TEXT NOT NULL,
+      adet INTEGER NOT NULL,
+      ozet TEXT NOT NULL,
+      goruldu INTEGER NOT NULL DEFAULT 0,
+      hareket_ids TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  ensureColumn(db, "aktarim_uyari", "hareket_ids", "ALTER TABLE aktarim_uyari ADD COLUMN hareket_ids TEXT NOT NULL DEFAULT ''");
+}
+
+export function addAktarimUyari(db, row) {
+  db.prepare(`
+    INSERT INTO aktarim_uyari (at, user_name, machine, kaynak_id, kaynak_ad, hedef_id, hedef_ad, adet, ozet, goruldu, hareket_ids)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+  `).run(row.at, row.userName, row.machine, row.kaynakId, row.kaynakAd, row.hedefId, row.hedefAd, row.adet, row.ozet, row.hareketIds || "");
+}
+
+export function countAktarimUyari(db) {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM aktarim_uyari WHERE goruldu = 0").get();
+  return Number(row?.n || 0);
+}
+
+export function listAktarimUyari(db) {
+  return db.prepare(`
+    SELECT id, at, user_name, machine, kaynak_ad, hedef_ad, adet, ozet
+    FROM aktarim_uyari WHERE goruldu = 0
+    ORDER BY at, id
+  `).all().map(plain);
+}
+
+export function markAktarimGoruldu(db, id) {
+  db.prepare("UPDATE aktarim_uyari SET goruldu = 1 WHERE id = ?").run(id);
+}
+
+export function aktarimDetay(db, id) {
+  const uyari = plain(db.prepare("SELECT * FROM aktarim_uyari WHERE id = ?").get(id));
+  if (!uyari) return null;
+  const ids = String(uyari.hareket_ids || "").split(",").map((parca) => Number(parca)).filter((n) => n > 0);
+  if (!ids.length) return { ...uyari, satirlar: [] };
+  const rows = db.prepare(`
+    SELECT m.id, m.customer_id, m.member_name, m.type, m.content, m.icerik_notu, m.olay_tarihi,
+           m.amount_kurus, m.rounded_kurus, m.created_at, m.deleted_at, c.name AS customer_name
+    FROM movements m
+    JOIN customers c ON c.id = m.customer_id
+    WHERE m.id IN (${ids.map(() => "?").join(",")})
+  `).all(...ids);
+  const byId = new Map(rows.map((row) => [Number(row.id), plain(row)]));
+  return {
+    ...uyari,
+    satirlar: ids.map((hareketId) => byId.get(hareketId) || { id: hareketId, yok: 1 }),
+  };
+}
+
+export function aktarHareketler(db, kaynakId, hedefId, ids) {
+  const secili = Array.isArray(ids) ? ids.map(Number).filter((id) => id > 0) : [];
+  const rows = secili.length
+    ? db.prepare(`
+        SELECT id, customer_id, created_at FROM movements
+        WHERE deleted_at IS NULL AND id IN (${secili.map(() => "?").join(",")})
+      `).all(...secili)
+    : db.prepare("SELECT id, customer_id, created_at FROM movements WHERE deleted_at IS NULL AND customer_id = ?").all(kaynakId);
+  if (secili.length && (rows.length !== secili.length || rows.some((row) => Number(row.customer_id) !== Number(kaynakId)))) {
+    return { adet: 0, ids: [] };
+  }
+  const tasinacak = new Set(rows.map((row) => row.id));
+  const ek = db.prepare(`
+    SELECT id FROM movements
+    WHERE customer_id = ? AND deleted_at IS NULL AND type = 'iskonto' AND created_at = ?
+  `);
+  for (const row of rows) {
+    for (const bagli of ek.all(kaynakId, row.created_at)) tasinacak.add(bagli.id);
+  }
+  const guncelle = db.prepare("UPDATE movements SET customer_id = ?, member_id = NULL WHERE id = ?");
+  const anahtar = db.prepare("UPDATE request_keys SET customer_id = ? WHERE movement_id = ?");
+  for (const id of tasinacak) {
+    guncelle.run(hedefId, id);
+    anahtar.run(hedefId, id);
+  }
+  return { adet: tasinacak.size, ids: [...tasinacak] };
 }
 
 export function replaceTaskHedef(db, reminderId, machines) {

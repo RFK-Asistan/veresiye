@@ -9,7 +9,7 @@ import net from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { copyDatabaseFile, ensureScheduledBackup, restoreDatabaseFile, rotateFiles } from "../src/backup.js";
 import { resolveLocations } from "../src/paths.js";
-import { checkpointDatabase, createSession, createUser, customerBalance, customerDetail, deleteSession, getSession, insertAudit, addMember, insertCustomer, insertMovement, listLedgerMovements, listRangeMovements, markDeleted, openDatabase, searchCustomers, statementRange, totals, withTransaction } from "../src/db.js";
+import { checkpointDatabase, createSession, createUser, customerBalance, customerDetail, deleteSession, getSession, insertAudit, addMember, hideTemplate, insertCustomer, insertMovement, listLedgerMovements, listRangeMovements, listTemplates, markDeleted, openDatabase, searchCustomers, statementRange, totals, withTransaction, updateMovement, getMovement, countGeriye } from "../src/db.js";
 import { hashPassword } from "../src/auth.js";
 import { acquireServerLock, lockPathFor } from "../src/instance.js";
 import { shutdownDatabase } from "../src/lifecycle.js";
@@ -29,6 +29,7 @@ import {
   veresiyeTitle,
   fold,
   formatPhone,
+  paraMaske,
   parseMoney,
   patientNote,
   personName,
@@ -119,6 +120,28 @@ test("yakın araması aile reisini ve dereceyi yazar", () => {
   db.close();
 });
 
+test("düzeltmede veresiye tarihi kaydolur ve geçmiş gün geriye düşer", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "olay-")), "v.db");
+  const db = openDatabase(file);
+  const customerId = insertCustomer(db, {
+    name: "Murat Boz", phone: "5124569899", note: "", createdAt: "2026-11-29T20:03:00.000Z",
+    userId: null, userName: "Ayhan", machine: "Ana makina",
+  });
+  const id = insertMovement(db, {
+    customerId, memberId: null, memberName: "Murat Boz", type: "veresiye", content: "İtriyat",
+    olayTarihi: "2026-11-29",
+    amountKurus: 10000, roundedKurus: 10000, roundingKurus: 0, remindOn: null,
+    createdAt: "2026-11-29T20:03:00.000Z", userId: null, userName: "Ayhan", machine: "Ana makina",
+  });
+  assert.equal(countGeriye(db), 0);
+  assert.equal(updateMovement(db, id, { olayTarihi: "2026-08-01" }, 1), true);
+  assert.equal(getMovement(db, id).olay_tarihi, "2026-08-01");
+  assert.equal(countGeriye(db), 1);
+  assert.equal(updateMovement(db, id, { olayTarihi: "2026-11-29" }, 2), true);
+  assert.equal(countGeriye(db), 0);
+  db.close();
+});
+
 test("yakınlık ve veresiye başlığı yazım kuralına uyar", () => {
   assert.equal(relationText("Eş"), "Eş");
   assert.equal(relationText("anne"), "Anne");
@@ -138,7 +161,7 @@ test("yakınlık ve veresiye başlığı yazım kuralına uyar", () => {
     id: 1, name: "Cemal Can", family: [{ id: 2, name: "Suna Can", relation: "Komşunun oğlu" }],
   }, "Suna")[0].label, "Suna Can (Cemal Can – Komşunun oğlu)");
   const screen = fs.readFileSync(path.join("public", "app.js"), "utf8");
-  assert.equal(screen.includes("gizle"), false);
+  assert.equal(screen.includes('data-act="sil-icerik"'), true);
   assert.equal(screen.includes("hide-template"), false);
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "baslik-")), "v.db");
   const db = openDatabase(file);
@@ -153,7 +176,20 @@ test("yakınlık ve veresiye başlığı yazım kuralına uyar", () => {
   });
   assert.equal(listLedgerMovements(db, null, null)[0].content, "ELDEN");
   assert.equal(customerBalance(db, customerId), 10000);
+  const recete = listTemplates(db).find((item) => item.label === "Reçete katılımı");
+  insertMovement(db, {
+    customerId, memberId: null, memberName: "Cemal Can", type: "veresiye", content: "Reçete katılımı",
+    icerikNotu: "sabah", amountKurus: 500, roundedKurus: 500, roundingKurus: 0, remindOn: null,
+    createdAt: "2026-11-14T12:05:00.000Z", userId: null, userName: "Eczacı", machine: "Ana makina",
+  });
+  hideTemplate(db, recete.id);
   db.close();
+  const yeniden = openDatabase(file);
+  assert.equal(listTemplates(yeniden).some((item) => item.label === "Reçete katılımı"), false);
+  const kalan = yeniden.prepare("SELECT content, icerik_notu FROM movements WHERE content = ?").get("Reçete katılımı");
+  assert.equal(kalan.content, "Reçete katılımı");
+  assert.equal(kalan.icerik_notu, "sabah");
+  yeniden.close();
 });
 
 test("serbest yakınlık ve veresiye açıklaması kayıtta aynı yazılır", async () => {
@@ -214,6 +250,10 @@ test("serbest yakınlık ve veresiye açıklaması kayıtta aynı yazılır", as
       method: "POST", cookie, body: { name: "Suna Can", relation: "Diğer", relationNote: "komşunun oğlu" },
     });
     assert.equal(custom.data.relation, "Komşunun oğlu");
+    const tekrar = await call(`/api/customers/${patient.data.id}/members`, {
+      method: "POST", cookie, body: { name: "suna can", relation: "Eş" },
+    });
+    assert.equal(tekrar.status, 400);
     const debt = await call("/api/veresiye", {
       method: "POST",
       cookie,
@@ -229,6 +269,33 @@ test("serbest yakınlık ve veresiye açıklaması kayıtta aynı yazılır", as
     const statement = await call(`/api/customers/${patient.data.id}/statement?from=2000-01-01&to=2099-12-31`, { cookie });
     assert.equal(statement.data.movements[0].content, "Vitamin ve mineral desteği");
     assert.equal(statement.data.closing, 4000);
+    const kaliplar = await call("/api/templates", { cookie });
+    const recete = kaliplar.data.templates.find((item) => item.label === "Reçete katılımı");
+    const notlu = await call("/api/veresiye", {
+      method: "POST",
+      cookie,
+      body: {
+        customerId: patient.data.id,
+        content: "Reçete katılımı",
+        icerikNotu: "sabah",
+        amount: "5",
+        rounded: "5",
+        remindDays: 0,
+        requestId: "icerik-not-1",
+      },
+    });
+    assert.equal(notlu.status, 200);
+    const silinen = await call(`/api/templates/${recete.id}`, { method: "DELETE", cookie });
+    assert.equal(silinen.status, 200);
+    const sonra = await call(`/api/customers/${patient.data.id}`, { cookie });
+    const hareket = sonra.data.movements.find((row) => row.content === "Reçete katılımı");
+    assert.equal(hareket.icerikNotu, "sabah");
+    const liste = await call("/api/templates", { cookie });
+    assert.equal(liste.data.templates.some((item) => item.label === "Reçete katılımı"), false);
+    const yeni = await call("/api/templates", { method: "POST", cookie, body: { label: "Serum" } });
+    assert.equal(yeni.status, 200);
+    const tekrarListe = await call("/api/templates", { cookie });
+    assert.equal(tekrarListe.data.templates.some((item) => item.label === "Serum"), true);
   } finally {
     child.kill();
   }
@@ -339,7 +406,7 @@ test("gün sonu hareketleri tür tür ayrılır", () => {
   assert.match(screen, /Bu aralıkta kayıt yok\./);
   assert.match(screen, /save-day-pdf/);
   assert.match(screen, /print-day-page/);
-  assert.match(screen, /data-act="report-kind"/);
+  assert.match(screen, /data-act="gunsonu-pad"/);
   assert.match(screen, /class="statement-sheet day-sheet"/);
   assert.equal(screen.includes("Kasa toplamı"), false);
   assert.match(css, /#print-host \{ display: block; \}/);
@@ -595,7 +662,29 @@ test("para yazısı kuruşa döner", () => {
   assert.equal(parseMoney("405"), 40500);
   assert.equal(parseMoney("1.234,50"), 123450);
   assert.equal(parseMoney("405,5"), 40550);
+  assert.equal(parseMoney("100.000.000,00"), 10000000000);
   assert.equal(parseMoney("-1"), null);
+});
+
+test("tutar yazılırken binlik nokta ve kuruş ayrılır", () => {
+  const yaz = (alan, tus) => {
+    const raw = alan.text.slice(0, alan.caret) + tus + alan.text.slice(alan.caret);
+    return paraMaske(raw, alan.caret + tus.length);
+  };
+  const sil = (alan) => paraMaske(alan.text.slice(0, alan.caret - 1) + alan.text.slice(alan.caret), alan.caret - 1);
+  let alan = { text: "", caret: 0 };
+  for (const tus of "500000") alan = yaz(alan, tus);
+  assert.equal(alan.text, "500.000,00");
+  assert.equal(alan.caret, alan.text.indexOf(","));
+  alan = yaz(alan, "0");
+  assert.equal(alan.text, "5.000.000,00");
+  assert.equal(alan.caret, alan.text.indexOf(","));
+  alan = sil(alan);
+  assert.equal(alan.text, "500.000,00");
+  alan = paraMaske("500,50", "500,50".length);
+  assert.equal(alan.text, "500,50");
+  alan = yaz({ text: "500,00", caret: 4 }, "5");
+  assert.equal(alan.text, "500,50");
 });
 
 test("not araması Türkçe karakteri katlar", () => {
@@ -781,7 +870,7 @@ test("geçici veritabanı saklanır, yedek kendi klasörüne yazılır", () => {
   };
   const result = ensureScheduledBackup(again, backupDir, settings, new Date("2026-11-13T15:15:00Z"));
   assert.equal(result.ran, true);
-  assert.equal(result.file, path.join(backupDir, "Gunluk", "veresiye-gunluk-2026-11-13-181500.db"));
+  assert.equal(result.file, path.join(backupDir, "Gunluk", "Veresiye_13.11.2026_18.15_veresiye yedek_günlük.db"));
   assert.equal(fs.existsSync(result.file), true);
   insertCustomer(again, {
     name: "Deneme Ikinci",
@@ -1940,7 +2029,7 @@ test("hizmet süreci kapanınca yeniden başlar ve kayıt kalır", async () => {
     dataFile: file,
     backupDir: path.join(root, "yedek"),
     logDir,
-    port: 8765,
+    port: 8771,
     restartMs: 400,
   }), "utf8");
   const child = spawn(exe, ["--konsol", config], { cwd: root });
@@ -1948,7 +2037,7 @@ test("hizmet süreci kapanınca yeniden başlar ve kayıt kalır", async () => {
   child.stdout.on("data", (chunk) => { log += chunk; });
   child.stderr.on("data", (chunk) => { log += chunk; });
   const up = async () => {
-    const response = await fetch("http://127.0.0.1:8765/api/status");
+    const response = await fetch("http://127.0.0.1:8771/api/status");
     return response.status === 200;
   };
   try {
@@ -1957,13 +2046,13 @@ test("hizmet süreci kapanınca yeniden başlar ve kayıt kalır", async () => {
       if (Date.now() - started > 8000) throw new Error(log || "hizmet açılmadı");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    const setup = await fetch("http://127.0.0.1:8765/api/setup", {
+    const setup = await fetch("http://127.0.0.1:8771/api/setup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ displayName: "Eczacı", username: "eczaci", password: "giris", actionPassword: "yetkili", email: "eczaci@gmail.com", mailPassword: "mailpass" }),
     });
     const cookie = (setup.headers.getSetCookie?.() || [])[0].split(";")[0];
-    const created = await fetch("http://127.0.0.1:8765/api/customers", {
+    const created = await fetch("http://127.0.0.1:8771/api/customers", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ name: "Deneme Kart", phone: "5321112244", note: "" }),
@@ -1974,7 +2063,7 @@ test("hizmet süreci kapanınca yeniden başlar ve kayıt kalır", async () => {
     const again = Date.now();
     let back = false;
     while (Date.now() - again < 12000) {
-      const response = await fetch("http://127.0.0.1:8765/api/status").catch(() => null);
+      const response = await fetch("http://127.0.0.1:8771/api/status").catch(() => null);
       if (response?.status === 200) {
         try {
           const body = JSON.parse(fs.readFileSync(lockPathFor(file), "utf8"));
@@ -1987,7 +2076,7 @@ test("hizmet süreci kapanınca yeniden başlar ve kayıt kalır", async () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
     assert.equal(back, true);
-    const seen = await fetch("http://127.0.0.1:8765/api/customers/1", { headers: { Cookie: cookie } });
+    const seen = await fetch("http://127.0.0.1:8771/api/customers/1", { headers: { Cookie: cookie } });
     const body = await seen.json();
     assert.equal(body.customer.name, "Deneme Kart");
     child.stdin.write("kapat\n");

@@ -65,7 +65,7 @@ test("eski hasta kaydı, notu ve veresiye hareketi adres sütunu eklenince durur
   } finally {
     db.close();
   }
-  assert.equal(fs.readdirSync(path.join(backupDir, "Guncelleme")).some((name) => name.startsWith("veresiye-sema-1-oncesi-")), true);
+  assert.equal(fs.readdirSync(path.join(backupDir, "Guncelleme")).some((name) => name.includes("_veresiye yedek_güncelleme")), true);
 });
 
 test("adres ve not olmadan hasta eklenir, adres değişir ve silinir", () => {
@@ -170,7 +170,7 @@ test("yedeklenen adres geri yüklenince aynı hastada durur", () => {
 
 test("hasta listesi adres sütunu açmaz, kart ve düzeltme adresi gösterir", () => {
   const page = fs.readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.match(page, /<th>Hasta<\/th><th>Telefon<\/th><th>Not<\/th><th>Kalan<\/th>/);
+  assert.match(page, /<th>Hasta<\/th><th>Telefon<\/th><th>TCNO<\/th><th>Not<\/th><th>Kalan<\/th>/);
   assert.equal(page.includes("<th>Adres</th>"), false);
   assert.match(page, /id="new-address"/);
   assert.match(page, /id="edit-address"/);

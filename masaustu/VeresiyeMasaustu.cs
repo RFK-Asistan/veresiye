@@ -191,7 +191,16 @@ class MasaustuForm : Form
     readonly OwnedServer server;
     readonly Label splash = new Label();
     WebView2 web;
+    WebView2 bulut;
     bool closing;
+    bool bulutBitti;
+    bool bulutYanitGeldi;
+    bool bulutMesgul;
+    string bulutId = "";
+    string bulutAsama = "";
+    string bulutPostUrl = "";
+    string bulutGovde = "";
+    System.Windows.Forms.Timer bulutSaat;
 
     public MasaustuForm(LaunchOptions options, OwnedServer server)
     {
@@ -242,13 +251,196 @@ class MasaustuForm : Form
                 try { mesaj = args.TryGetWebMessageAsString(); } catch { return; }
                 if (mesaj == "alarm-ac") PencereOnu.Getir(this);
                 else if (mesaj == "alarm-kapat") TopMost = false;
+                else if (mesaj.StartsWith("lisans-bulut\n")) LisansBulut(mesaj);
             };
+            try
+            {
+                bulut = new WebView2();
+                bulut.Visible = false;
+                bulut.Size = new System.Drawing.Size(1, 1);
+                Controls.Add(bulut);
+                await bulut.EnsureCoreWebView2Async(env);
+                bulut.CoreWebView2.Settings.AreDevToolsEnabled = false;
+                bulut.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                bulut.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            }
+            catch
+            {
+                bulut = null;
+            }
             web.Source = new Uri("http://127.0.0.1:" + options.Port + "/?acilis=1");
             splash.Visible = false;
         }
         catch (Exception ex)
         {
             splash.Text = "Veresiye penceresi a\u00e7\u0131lamad\u0131.\n" + ex.Message;
+        }
+    }
+
+    void LisansCevap(string id, int durum, string metin, string hata, string kod)
+    {
+        string hataKod = Convert.ToBase64String(Encoding.UTF8.GetBytes(hata ?? ""));
+        string govdeKod = Convert.ToBase64String(Encoding.UTF8.GetBytes(metin ?? ""));
+        string cevap = "lisans-yanit\n" + id + "\n" + durum.ToString() + "\n" + (kod ?? "") + "\n" + hataKod + "\n" + govdeKod;
+        try { web.CoreWebView2.PostWebMessageAsString(cevap); } catch { }
+    }
+
+    void BulutBitir(int durum, string metin, string hata, string kod)
+    {
+        if (InvokeRequired)
+        {
+            BeginInvoke(new Action<int, string, string, string>(BulutBitir), durum, metin, hata, kod);
+            return;
+        }
+        if (bulutBitti) return;
+        bulutBitti = true;
+        bulutMesgul = false;
+        if (bulutSaat != null)
+        {
+            bulutSaat.Stop();
+            bulutSaat.Dispose();
+            bulutSaat = null;
+        }
+        if (bulut != null && bulut.CoreWebView2 != null)
+        {
+            bulut.CoreWebView2.WebResourceResponseReceived -= BulutYanit;
+            bulut.CoreWebView2.NavigationCompleted -= BulutGezinme;
+        }
+        LisansCevap(bulutId, durum, metin, hata, kod);
+    }
+
+    async void BulutYanit(object sender, CoreWebView2WebResourceResponseReceivedEventArgs args)
+    {
+        if (args.Request.Uri == null || args.Request.Uri.IndexOf("/v1/lisans/oku") < 0) return;
+        bulutYanitGeldi = true;
+        string metin = "";
+        try
+        {
+            Stream stream = await args.Response.GetContentAsync();
+            if (stream != null)
+            {
+                using (StreamReader reader = new StreamReader(stream)) metin = reader.ReadToEnd();
+            }
+        }
+        catch (Exception ex)
+        {
+            BulutBitir(0, "", ex.Message, "EDGE");
+            return;
+        }
+        if (bulutAsama == "get" && metin.Trim() == "Veresiye lisans")
+        {
+            BulutBitir(args.Response.StatusCode, metin, "", "");
+            return;
+        }
+        BulutBitir(args.Response.StatusCode, metin, "", "");
+    }
+
+    void BulutPostaGec()
+    {
+        if (bulutBitti || bulutAsama == "post") return;
+        bulutAsama = "post";
+        bulutYanitGeldi = false;
+        try
+        {
+            byte[] bayt = Encoding.UTF8.GetBytes(bulutGovde ?? "");
+            MemoryStream akis = new MemoryStream(bayt);
+            CoreWebView2WebResourceRequest istek = bulut.CoreWebView2.Environment.CreateWebResourceRequest(
+                bulutPostUrl,
+                "POST",
+                akis,
+                "Content-Type: application/json\r\nAccept: application/json\r\n"
+            );
+            bulut.CoreWebView2.NavigateWithWebResourceRequest(istek);
+        }
+        catch (Exception ex)
+        {
+            BulutBitir(0, "", ex.Message, "EDGE");
+        }
+    }
+
+    void BulutGezinme(object sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (args.IsSuccess || bulutYanitGeldi || bulutBitti) return;
+        CoreWebView2WebErrorStatus durum = args.WebErrorStatus;
+        if (durum == CoreWebView2WebErrorStatus.ConnectionAborted
+            || durum == CoreWebView2WebErrorStatus.ConnectionReset
+            || durum == CoreWebView2WebErrorStatus.Disconnected
+            || durum == CoreWebView2WebErrorStatus.CannotConnect
+            || durum == CoreWebView2WebErrorStatus.HostNameNotResolved
+            || durum == CoreWebView2WebErrorStatus.ServerUnreachable
+            || durum == CoreWebView2WebErrorStatus.Timeout
+            || durum == CoreWebView2WebErrorStatus.CertificateIsInvalid
+            || durum == CoreWebView2WebErrorStatus.CertificateRevoked
+            || durum == CoreWebView2WebErrorStatus.CertificateExpired
+            || durum == CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect)
+        {
+            BulutBitir(0, "", "Bağlantı kesildi: " + durum.ToString(), "EDGE");
+        }
+    }
+
+    void LisansBulut(string mesaj)
+    {
+        string[] parca = mesaj.Split(new char[] { '\n' }, 5);
+        if (parca.Length < 4)
+        {
+            LisansCevap("", 0, "", "Lisans isteği okunamadı.", "EDGE");
+            return;
+        }
+        string id = parca[1];
+        string url = parca[2];
+        string govde;
+        try { govde = Encoding.UTF8.GetString(Convert.FromBase64String(parca[3])); }
+        catch
+        {
+            LisansCevap(id, 0, "", "Lisans isteği okunamadı.", "EDGE");
+            return;
+        }
+        if (bulut == null || bulut.CoreWebView2 == null)
+        {
+            LisansCevap(id, 0, "", "Lisans penceresi henüz hazır değil. Yeniden deneyin.", "EDGE");
+            return;
+        }
+        if (url.StartsWith("https://veresiye-lisans.dinleverahatla.workers.dev/v1/lisans/oku") == false)
+        {
+            LisansCevap(id, 0, "", "Lisans adresi kabul edilmedi.", "EDGE");
+            return;
+        }
+        if (bulutMesgul)
+        {
+            LisansCevap(id, 0, "", "Lisans kontrolü sürüyor. Yeniden deneyin.", "EDGE");
+            return;
+        }
+        string getUrl = parca.Length >= 5 ? parca[4] : "";
+        if (getUrl.Length > 0 && getUrl.StartsWith("https://veresiye-lisans.dinleverahatla.workers.dev/v1/lisans/oku") == false)
+        {
+            LisansCevap(id, 0, "", "Lisans adresi kabul edilmedi.", "EDGE");
+            return;
+        }
+        bulutId = id;
+        bulutPostUrl = url;
+        bulutGovde = govde;
+        bulutAsama = getUrl.Length > 0 ? "get" : "post";
+        bulutBitti = false;
+        bulutYanitGeldi = false;
+        bulutMesgul = true;
+        bulut.CoreWebView2.WebResourceResponseReceived += BulutYanit;
+        bulut.CoreWebView2.NavigationCompleted += BulutGezinme;
+        bulutSaat = new System.Windows.Forms.Timer();
+        bulutSaat.Interval = 12000;
+        bulutSaat.Tick += delegate { BulutBitir(0, "", "Lisans sunucusu yanıt vermeden süre doldu.", "ABORT_ERR"); };
+        bulutSaat.Start();
+        try
+        {
+            if (bulutAsama == "get") bulut.CoreWebView2.Navigate(getUrl);
+            else
+            {
+                bulutAsama = "";
+                BulutPostaGec();
+            }
+        }
+        catch (Exception ex)
+        {
+            BulutBitir(0, "", ex.Message, "EDGE");
         }
     }
 

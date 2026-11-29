@@ -29,7 +29,7 @@ test("günlük yedek saat taşır, eski dosyaya ve Gelistirme klasörüne dokunm
   const store = settings();
   const when = new Date("2026-11-13T15:15:00Z");
   const result = ensureScheduledBackup(db, root, store, when);
-  assert.equal(result.file, path.join(root, "Gunluk", "veresiye-gunluk-2026-11-13-181500.db"));
+  assert.equal(result.file, path.join(root, "Gunluk", "Veresiye_13.11.2026_18.15_veresiye yedek_günlük.db"));
   assert.equal(store.values.get("backup_keep_days"), "30");
   assert.equal(store.values.get("backup_keep_count"), "30");
   assert.equal(store.values.get("manual_keep_count"), "10");
@@ -79,19 +79,19 @@ test("18.15 öncesi kapanışın eksiği sonraki gün bir kez tamamlanır", () =
   db.close();
 });
 
-test("elle yedek aynı saniyede ikinci dosyanın üstüne yazmaz", () => {
+test("elle yedek aynı dakikada ikinci dosyanın üstüne yazmaz", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-elle-"));
   const db = new DatabaseSync(path.join(root, "v.db"));
   db.exec("CREATE TABLE note (value TEXT)");
   const when = new Date("2026-11-14T09:30:45Z");
   const first = writeManualBackup(db, root, when);
   const second = writeManualBackup(db, root, when);
-  assert.equal(first, "veresiye-elle-2026-11-14-123045.db");
-  assert.equal(second, "veresiye-elle-2026-11-14-123045-01.db");
+  assert.equal(first, "Veresiye_14.11.2026_12.30_veresiye yedek_elle.db");
+  assert.equal(second, "Veresiye_14.11.2026_12.30_veresiye yedek_elle_02.db");
   assert.equal(fs.existsSync(path.join(root, "Elle", first)), true);
   assert.equal(fs.existsSync(path.join(root, "Elle", second)), true);
   assert.throws(() => vacuumInto(db, path.join(root, "Elle", first)), /zaten var/);
   const again = manualBackupName(root, when);
-  assert.equal(again.name, "veresiye-elle-2026-11-14-123045-02.db");
+  assert.equal(again.name, "Veresiye_14.11.2026_12.30_veresiye yedek_elle_03.db");
   db.close();
 });

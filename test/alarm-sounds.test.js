@@ -25,5 +25,9 @@ test("uygulama alarm ses dosyalarina baglanir", () => {
   assert.match(app, /snooze-alarm/);
   assert.match(app, /silence-alarm/);
   assert.match(app, /alarm-overlay/);
-  assert.match(app, /Ertele \(5 dk\)/);
+  assert.match(app, /snooze-dakika/);
+  assert.match(app, /data-dakika="5"/);
+  assert.match(app, /data-dakika="15"/);
+  assert.match(app, /data-dakika="30"/);
+  assert.match(app, /data-dakika="45"/);
 });
