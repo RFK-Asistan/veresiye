@@ -2,7 +2,7 @@
 
 Tarih: 30.11.2026 17:19 (ev bilgisayarı)
 
-Güncel durak: **30.11.2026 17:19**. Veresiye kaynağı **1.3.2** — kullanıcı onayıyla **en son stabil sürüm**. Terminal parmak taşıma düzeltmesi yerelde ve Cloudflare `veresiye-lisans-yeni` worker’da. Lisans programı 1.1.3’te duruyor. Eski eczane lisansları iptal edilmez. Dal `eczane-1.1.3`.
+Güncel durak: **30.11.2026 17:19**. Veresiye kaynağı **1.3.2** — kullanıcı onayıyla **en son stabil sürüm**. Terminal parmak taşıma düzeltmesi yerelde ve Cloudflare `veresiye-lisans-yeni` worker’da. Lisans programı 1.1.3’te duruyor. Eski eczane lisansları iptal edilmez. Dal `eczane-1.1.3`, kayıt `ebedd7b`, etiket `v1.3.2`, GitHub Release yayımlı.
 
 ## *** / «nerede kalmıştık» ne demek
 
@@ -23,9 +23,10 @@ Kullanıcı: 1.3.2 stabil çalışıyor; GitHub’a gönder, git kaydı ve notla
 ### Yayın / paket
 
 - Kaynak sürüm: `1.3.2` (`src/version.js`, `kurulum/veresiye.iss`).
-- Kurulum: `kurulum\cikti\Veresiye-1.3.2-Setup.exe` (59.195.950 bayt, 30.11.2026 14:51). `kurulum/cikti` gitignore’da; paket yerelde durur.
-- Güncelleme zip: `kurulum\cikti\veresiye-guncelleme-1.3.2.zip` (+ sha256).
-- Test: 183 geçti, 1 atlandı, hata yok.
+- Git: dal `eczane-1.1.3`, commit `ebedd7b`, etiket `v1.3.2` → origin’e push edildi.
+- GitHub Release (Latest): https://github.com/RFK-Asistan/veresiye/releases/tag/v1.3.2 — Setup + güncelleme zip + sha256.
+- Yerel kurulum: `kurulum\cikti\Veresiye-1.3.2-Setup.exe` (59.195.950 bayt, 30.11.2026 14:51). `kurulum/cikti` gitignore’da.
+- Test: 183 geçti, 1 atlandı, hata yok (yayın öncesi tekrar: 182 geçti, skip pattern ile hizmet testi atlandı).
 - Cloudflare worker `veresiye-lisans-yeni` sürüm 12 (%100): terminal parmak izini yanlış addan doğru ada kota tüketmeden taşır. D1 + `YAYIN_SIRRI` korundu.
 
 ### Bu pakette biten (1.3.1 → 1.3.2 özeti)
