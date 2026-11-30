@@ -83,9 +83,9 @@ export function ozellikleriAl(ham) {
 
 export function terminalHakki(kayit) {
   const liste = Array.isArray(kayit?.ozellikler) ? kayit.ozellikler : [];
-  const hak = liste.find((oge) => oge && oge.kod === "terminal");
+  const hak = liste.find((oge) => oge && (oge.kod === "terminal" || String(oge.kod || "").startsWith("terminal-")));
   if (!hak) return { sinirsiz: false, adet: 0 };
-  if (hak.sinirsiz === true) return { sinirsiz: true, adet: null };
+  if (hak.sinirsiz === true || hak.sinirsiz === "true") return { sinirsiz: true, adet: null };
   return { sinirsiz: false, adet: Number(hak.adet) || 0 };
 }
 
@@ -97,13 +97,28 @@ export function terminalBagla(kayit, terminalParmak, ad = "") {
   const liste = (Array.isArray(kayit.terminaller) ? kayit.terminaller : [])
     .filter((oge) => parmakUygun(oge?.parmak))
     .map((oge) => ({ parmak: parmakUygun(oge.parmak), ad: String(oge.ad || "").slice(0, 40) }));
-  if (liste.some((oge) => oge.parmak === iz)) return { kayit: { ...kayit, terminaller: liste }, ayni: true };
-  if (!hak.sinirsiz && liste.length >= hak.adet) {
-    return { hata: hak.adet > 0 ? TERMINAL_BASKA : "Bu lisansta terminal hakkı yok.", terminalDolu: true };
-  }
   const adTemiz = String(ad || "").replace(/\s+/g, " ").trim().slice(0, 40);
-  liste.push({ parmak: iz, ad: adTemiz });
-  return { kayit: { ...kayit, terminaller: liste }, baglandi: true };
+  const ayniAd = (sol, sag) => sol.localeCompare(sag, "tr", { sensitivity: "accent" }) === 0;
+  const eskiParmak = liste.find((oge) => oge.parmak === iz) || null;
+  const eskiAd = adTemiz ? liste.find((oge) => ayniAd(oge.ad, adTemiz)) || null : null;
+  if (eskiParmak && (!adTemiz || ayniAd(eskiParmak.ad, adTemiz))) {
+    return { kayit: { ...kayit, terminaller: liste }, ayni: true };
+  }
+  // Aynı donanımı başka ada taşı veya aynı adın bilgisayarını değiştir; ekstra hak tüketme.
+  const sonraki = liste.filter((oge) => oge.parmak !== iz && (!adTemiz || !ayniAd(oge.ad, adTemiz)));
+  const bilinen = Boolean(eskiParmak || eskiAd);
+  if (!bilinen && !hak.sinirsiz && sonraki.length >= hak.adet) {
+    const dolu = hak.adet > 0
+      ? `Terminal hakkı doldu (${liste.length}/${hak.adet}). Bu lisansla daha önce başka bilgisayarlar bağlanmış.`
+      : "Bu lisansta terminal hakkı yok.";
+    return { hata: dolu, terminalDolu: true };
+  }
+  sonraki.push({ parmak: iz, ad: adTemiz });
+  return {
+    kayit: { ...kayit, terminaller: sonraki },
+    baglandi: true,
+    degisti: Boolean(eskiParmak || eskiAd),
+  };
 }
 
 function programAdi(deger) {

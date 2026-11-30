@@ -212,6 +212,42 @@ function selectedMemberName() {
   return member ? member.name : customerName();
 }
 
+async function terminalParmakAl() {
+  const mevcut = String(sessionStorage.getItem("terminalParmak") || "").trim().toLowerCase();
+  if (/^[a-f0-9]{64}$/.test(mevcut)) return mevcut;
+  const tp = String(new URLSearchParams(location.search).get("tp") || "").trim().toLowerCase();
+  if (/^[a-f0-9]{64}$/.test(tp)) {
+    sessionStorage.setItem("terminalParmak", tp);
+    return tp;
+  }
+  if (!window.chrome?.webview?.postMessage) return "";
+  return new Promise((resolve) => {
+    const bitir = (iz) => {
+      clearTimeout(zaman);
+      window.chrome.webview.removeEventListener("message", dinle);
+      const temiz = String(iz || "").trim().toLowerCase();
+      if (/^[a-f0-9]{64}$/.test(temiz)) {
+        sessionStorage.setItem("terminalParmak", temiz);
+        resolve(temiz);
+        return;
+      }
+      resolve("");
+    };
+    const zaman = setTimeout(() => bitir(""), 1500);
+    function dinle(ev) {
+      const metin = String(ev.data || "");
+      if (!metin.startsWith("parmak\n")) return;
+      bitir(metin.slice(7));
+    }
+    window.chrome.webview.addEventListener("message", dinle);
+    try {
+      window.chrome.webview.postMessage("parmak-iste");
+    } catch {
+      bitir("");
+    }
+  });
+}
+
 async function boot() {
   const fresh = freshLaunch(location.search);
   if (fresh) {
@@ -225,15 +261,14 @@ async function boot() {
     status = await api("/api/status");
   } catch (error) {
     document.body.className = "auth";
-    setLink(false);
+    setLink(false, { hemen: true });
     $("#app").innerHTML = `<div class="auth-wrap"><div class="auth-card"><div class="lockup"><img class="mark" src="/veresiye.png" alt=""><h1 class="brand">Veresiye</h1></div>${linkBar()}<p>${esc(error.message)}</p><button class="btn primary" type="button" id="retry-boot">Yeniden dene</button></div></div>`;
     $("#retry-boot").onclick = () => boot();
     return;
   }
   state.machines = status.machines || [];
   state.terminalHak = status.terminalHak || null;
-  const tp = new URLSearchParams(location.search).get("tp");
-  if (/^[a-f0-9]{64}$/.test(tp || "")) sessionStorage.setItem("terminalParmak", tp);
+  await terminalParmakAl();
   state.appVersion = String(status.appVersion || "");
   state.lisans = status.lisans || null;
   state.kurulumYedekleri = status.kurulumYedekleri || [];
@@ -487,7 +522,7 @@ function renderLogin() {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(event.target));
     try {
-      body.terminalParmak = sessionStorage.getItem("terminalParmak") || "";
+      body.terminalParmak = await terminalParmakAl();
       await api("/api/login", { method: "POST", body });
       localStorage.setItem("username", body.username);
       localStorage.setItem("machine", body.machine);
@@ -1650,11 +1685,18 @@ const GUNSONU_PADLERI = [
   ["duzeltme", "Düzeltmeler"],
 ];
 
+const GUNSONU_PAD_ANA = new Set(["pasif", "silinen", "duzeltme"]);
+
+function gunsonuPadListesi() {
+  if (state.me?.ownerDesk) return GUNSONU_PADLERI;
+  return GUNSONU_PADLERI.filter(([id]) => !GUNSONU_PAD_ANA.has(id));
+}
+
 function gunsonuPadleri() {
   return `
     <div class="page-head"><h2>Günsonu</h2></div>
     <div class="islem-padler">
-      ${GUNSONU_PADLERI.map(([id, ad]) => `<button class="islem-pad" type="button" data-act="gunsonu-pad" data-bolum="${id}"><span>${ad}</span></button>`).join("")}
+      ${gunsonuPadListesi().map(([id, ad]) => `<button class="islem-pad" type="button" data-act="gunsonu-pad" data-bolum="${id}"><span>${ad}</span></button>`).join("")}
     </div>`;
 }
 
@@ -1694,7 +1736,12 @@ function gunsonuGovde(bolum, data) {
 }
 
 function gunsonuBolumSayfasi(data, uyari, tarihCubugu) {
-  const ad = GUNSONU_PADLERI.find(([id]) => id === state.gunsonuBolum)?.[1] || "Günsonu";
+  const padler = gunsonuPadListesi();
+  if (!padler.some(([id]) => id === state.gunsonuBolum)) {
+    state.gunsonuBolum = "";
+    return gunsonuPadleri();
+  }
+  const ad = padler.find(([id]) => id === state.gunsonuBolum)?.[1] || "Günsonu";
   return `
     <div class="page-head"><h2>${esc(ad)}</h2><button class="btn" type="button" data-act="gunsonu-padler">Padlere dön</button></div>
     ${tarihCubugu}
@@ -2007,12 +2054,22 @@ function ayarGuvenlikBolumu(data) {
 }
 
 function ayarPersonelBolumu(data) {
+  const personel = data.users.filter((user) => user.role === "staff");
   return `<div class="panel"><h3>Personel</h3>
       <label><span>Ad</span><input id="staff-name"></label>
       <label><span>Kullanıcı adı</span><input id="staff-user"></label>
       <label><span>Şifre</span><input id="staff-pass" type="password"></label>
       <button class="btn primary" type="button" data-act="save-staff">Personel ekle</button>
-      ${data.users.filter((user) => user.role === "staff").map((user) => `<p>${esc(user.display_name)} · ${esc(user.username)} · ${user.active ? "açık" : "pasif"}
+      ${personel.length ? `<div class="desk-line" style="margin-top:12px">
+        <label><span>Personel sil</span>
+          <select id="staff-delete">
+            <option value="">Seçin</option>
+            ${personel.map((user) => `<option value="${user.id}">${esc(user.display_name)} · ${esc(user.username)}</option>`).join("")}
+          </select>
+        </label>
+        <button class="btn" type="button" data-act="delete-staff">Seçileni sil</button>
+      </div>` : ""}
+      ${personel.map((user) => `<p>${esc(user.display_name)} · ${esc(user.username)} · ${user.active ? "açık" : "pasif"}
         <button class="btn" type="button" data-act="reset-staff" data-id="${user.id}" data-name="${esc(user.display_name)}">Şifreyi sıfırla</button>
         <button class="btn" type="button" data-act="toggle-staff" data-id="${user.id}" data-active="${user.active ? "0" : "1"}">${user.active ? "Pasif yap" : "Aç"}</button></p>`).join("")}
     </div>`;
@@ -3294,11 +3351,10 @@ function linkBar() {
 }
 
 let announcedOffline = false;
+let offlineTimer = null;
+const OFFLINE_GECIKME_MS = 4000;
 
-function setLink(online) {
-  const restored = announcedOffline && online;
-  state.online = online;
-  announcedOffline = !online;
+function baglantiPaneliniUygula(online) {
   const panel = $("#offline");
   if (panel) {
     panel.hidden = online;
@@ -3310,7 +3366,36 @@ function setLink(online) {
   document.body.classList.toggle("offline", !online);
   const bar = $("#link-bar");
   if (bar) bar.hidden = true;
-  if (restored) toast("Ana makineye bağlantı kuruldu.");
+}
+
+function setLink(online, secenek = {}) {
+  if (online) {
+    if (offlineTimer) {
+      clearTimeout(offlineTimer);
+      offlineTimer = null;
+    }
+    const restored = announcedOffline;
+    state.online = true;
+    announcedOffline = false;
+    baglantiPaneliniUygula(true);
+    if (restored) toast("Ana makineye bağlantı kuruldu.");
+    return;
+  }
+  const hemenGoster = () => {
+    if (offlineTimer) {
+      clearTimeout(offlineTimer);
+      offlineTimer = null;
+    }
+    state.online = false;
+    announcedOffline = true;
+    baglantiPaneliniUygula(false);
+  };
+  if (secenek.hemen) {
+    hemenGoster();
+    return;
+  }
+  if (!state.online || offlineTimer) return;
+  offlineTimer = setTimeout(hemenGoster, OFFLINE_GECIKME_MS);
 }
 
 function watchLink() {
@@ -3329,17 +3414,19 @@ function watchLink() {
         return;
       }
       if (durum?.lisans) state.lisans = durum.lisans;
-      if (!state.online) {
+      const toparla = !state.online || offlineTimer || announcedOffline;
+      if (toparla) {
+        const yenile = announcedOffline || linkWasDown;
         setLink(true);
         if (!state.me) await boot();
-        else await refreshAfterReconnect();
+        else if (yenile) await refreshAfterReconnect();
       }
     } catch {
-      if (state.online) setLink(false);
+      setLink(false);
     } finally {
       watchLink.busy = false;
     }
-  }, 2000);
+  }, 3000);
 }
 
 let eventSource = null;
@@ -3370,7 +3457,7 @@ function connectSse() {
   const source = new EventSource("/api/events");
   eventSource = source;
   source.onopen = async () => {
-    const recover = linkWasDown;
+    const recover = linkWasDown || announcedOffline;
     linkWasDown = false;
     setLink(true);
     if (!recover || !state.me) return;
@@ -3924,6 +4011,7 @@ document.addEventListener("click", async (event) => {
       state.view = "bugun";
       await boot();
     } else if (act === "save-staff") await saveStaff();
+    else if (act === "delete-staff") await deleteStaff();
     else if (act === "save-machines") await saveMachines();
     else if (act === "add-machine") await addMachine();
     else if (act === "toggle-machine") await toggleMachine(target.dataset.name, target.dataset.active === "1");
@@ -4348,9 +4436,23 @@ async function saveStaff() {
   });
 }
 
+async function deleteStaff() {
+  const id = Number($("#staff-delete")?.value || 0);
+  if (!id) {
+    toast("Silinecek personeli seçin.", true);
+    return;
+  }
+  const ad = $("#staff-delete")?.selectedOptions?.[0]?.textContent || "Personel";
+  askGate("password", `Personel sil: ${ad}`, async (extra) => {
+    await api("/api/staff/delete", { method: "POST", body: { id, ...extra } });
+    toast("Personel silindi.");
+    await showView("ayar");
+  });
+}
+
 watchLink();
 boot().catch((error) => {
   document.body.className = "auth";
-  setLink(false);
+  setLink(false, { hemen: true });
   $("#app").innerHTML = `<p class="error">${esc(error.message)}</p>`;
 });

@@ -302,11 +302,13 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   assert.equal(script.includes("portproxy"), false);
   assert.equal(script.includes("UninstallDelete"), false);
   assert.equal(/schtasks|runas|requireAdministrator/i.test(script), false);
-  assert.equal(APP_VERSION, "1.3.0");
+  assert.equal(APP_VERSION, "1.3.2");
 
   const terminal = fs.readFileSync(path.resolve("terminal", "VeresiyeTerminal.cs"), "utf8");
   assert.match(terminal, /return "1\.1\.8"/);
   assert.match(terminal, /255\.255\.255\.255/);
+  assert.match(terminal, /parmak-iste/);
+  assert.match(terminal, /PostWebMessageAsString\("parmak\\n"/);
   const manifest = fs.readFileSync(path.resolve("hizmet", "asInvoker.manifest"), "utf8");
   assert.match(manifest, /level="asInvoker"/);
   assert.equal(manifest.includes("requireAdministrator"), false);
@@ -316,9 +318,11 @@ test("yeni paket terminalde veritabani acmaz, ana kurulumda sunucuyu tasir", () 
   const packedVersion = fs.readFileSync(path.resolve("src", "version.js"), "utf8");
   assert.match(packedServer, /recoverInterruptedRestore/);
   assert.equal(packedServer.includes("function queueChange"), false);
+  assert.match(packedServer, /Veresiye Terminal programı ile açın/);
+  assert.match(packedServer, /void bulutuYokla\(\)/);
   assert.match(packedBackup, /archiveExistingPrevious/);
   assert.match(packedBackup, /GeriYukleme/);
-  assert.match(packedVersion, /APP_VERSION = "1\.3\.0"/);
+  assert.match(packedVersion, /APP_VERSION = "1\.3\.2"/);
   assert.match(packedVersion, /SCHEMA_VERSION = 4/);
   const packedDiscover = fs.readFileSync(path.resolve("src", "discover.js"), "utf8");
   assert.match(packedDiscover, /VERESIYE1/);

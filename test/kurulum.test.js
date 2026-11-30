@@ -93,7 +93,7 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
   assert.equal(rows.some((row) => row.source === "public\\*" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "runtime\\node.exe" && row.components === "ana"), true);
   assert.equal(rows.some((row) => row.source === "surum.txt" && row.components === "ana or terminal"), true);
-    assert.match(script, /#define AppVersion "1\.3\.0"/);
+    assert.match(script, /#define AppVersion "1\.3\.2"/);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "veresiye-kurulum-"));
   const appDir = path.join(root, "Program Files", "Veresiye");
@@ -104,13 +104,16 @@ test("kurulum paketi bos veritabani acar, var olani korur ve kaldirinca veriyi b
 
   const katalog = path.join(root, "lisans-katalog");
   fs.mkdirSync(katalog, { recursive: true });
-  fs.copyFileSync("D:\\Lisans-Yönetim\\LY-2026-000001.lic.json", path.join(katalog, "LY-2026-000001.lic.json"));
+  const lisansKaynak = ["E:\\Lisans-Yönetim\\LY-2026-000001.lic.json", "D:\\Lisans-Yönetim\\LY-2026-000001.lic.json"]
+    .find((dosya) => fs.existsSync(dosya));
+  assert.ok(lisansKaynak, "LY-2026-000001.lic.json bulunamadı.");
+  fs.copyFileSync(lisansKaynak, path.join(katalog, "LY-2026-000001.lic.json"));
   const child = startServer(appDir, dataRoot, { VERESIYE_LISANS_KAYNAK: katalog });
   try {
     const status = await waitReady(child);
     assert.equal(status.needsSetup, true);
     assert.equal(status.schemaVersion, 4);
-    assert.equal(status.appVersion, "1.3.0");
+    assert.equal(status.appVersion, "1.3.2");
     const setup = await fetch(`http://127.0.0.1:${HTTP_PORT}/api/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

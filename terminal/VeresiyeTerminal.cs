@@ -549,6 +549,10 @@ class MainForm : Form
                     try { mesaj = args.TryGetWebMessageAsString(); } catch { return; }
                     if (mesaj == "alarm-ac") PencereOnu.Getir(this);
                     else if (mesaj == "alarm-kapat") TopMost = false;
+                    else if (mesaj == "parmak-iste")
+                    {
+                        try { web.CoreWebView2.PostWebMessageAsString("parmak\n" + Options.MakineParmagi()); } catch { }
+                    }
                 };
             }
             web.Source = new Uri("http://" + found.Address + ":" + found.Port + "/?acilis=1&tp=" + Uri.EscapeDataString(Options.MakineParmagi()));

@@ -346,23 +346,51 @@ function terminalKotasiKontrol(sonrakiAdet) {
   }
 }
 
+function terminalParmaklariniTemizle() {
+  const list = machineList();
+  let degisti = false;
+  for (const item of list) {
+    if (item.ownerDesk || !item.parmak) continue;
+    item.parmak = "";
+    degisti = true;
+  }
+  if (degisti) saveMachineList(list);
+}
+
 async function terminalParmaginiBagla(desk, gelen) {
   const kayit = yeniKayitOku(lisansKlasoru());
   if (!kayit) return;
   const iz = String(gelen || "").trim().toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(iz)) throw new HttpError(403, "Bu bilgisayarın kimliği okunamadı.");
+  if (!/^[a-f0-9]{64}$/.test(iz)) {
+    throw new HttpError(403, "Bu bilgisayarın kimliği okunamadı. Veresiye Terminal programı ile açın.");
+  }
   const list = machineList();
-  const sahip = list.find((item) => item.parmak === iz);
-  if (sahip && sahip.name !== desk.name) throw new HttpError(403, YENI_TERMINAL_BASKA);
-  if (desk.parmak && desk.parmak !== iz) throw new HttpError(403, YENI_TERMINAL_BASKA);
-  if (desk.parmak === iz) return;
-  const sonuc = await yeniTerminalBagla(kayit.numara, kayit.parmak || buBilgisayarParmakIzi() || "", iz, desk.name);
-  if (!sonuc.tamam) throw new HttpError(403, sonuc.hata || YENI_TERMINAL_BASKA);
+  let yerelDegisti = false;
+  for (const item of list) {
+    if (item.parmak !== iz) continue;
+    if (item.name === desk.name) {
+      if (desk.parmak === iz) return;
+      continue;
+    }
+    // Yanlışlıkla başka terminale bağlanan donanımı doğru ada taşı.
+    item.parmak = "";
+    yerelDegisti = true;
+  }
+  if (yerelDegisti) saveMachineList(list);
   const guncel = machineList();
   const hedef = guncel.find((item) => item.name === desk.name);
   if (!hedef) return;
-  hedef.parmak = iz;
-  saveMachineList(guncel);
+  if (hedef.parmak === iz) return;
+  const sonuc = await yeniTerminalBagla(kayit.numara, kayit.parmak || buBilgisayarParmakIzi() || "", iz, desk.name);
+  if (!sonuc.tamam) throw new HttpError(403, sonuc.hata || YENI_TERMINAL_BASKA);
+  const son = machineList();
+  const kayitli = son.find((item) => item.name === desk.name);
+  if (!kayitli) return;
+  for (const item of son) {
+    if (item.parmak === iz && item.name !== desk.name) item.parmak = "";
+  }
+  kayitli.parmak = iz;
+  saveMachineList(son);
 }
 
 function ownerDeskName() {
@@ -1021,6 +1049,7 @@ let bulutYenileme = 0;
 let girisYenilendi = "";
 
 async function bulutuYokla() {
+  if (shuttingDown) return;
   const simdi = Date.now();
   if (simdi - bulutYenileme < 30 * 1000) return;
   bulutYenileme = simdi;
@@ -1167,7 +1196,7 @@ function kurulumYedekKayitlari() {
 }
 
 async function statusBody(req) {
-  await bulutuYokla();
+  if (!shuttingDown) void bulutuYokla().catch(() => {});
   await girisKapisiniYokla().catch(() => {});
   const yenilenenGiris = girisYenilendi;
   girisYenilendi = "";
@@ -1380,7 +1409,8 @@ const routes = [
       throw new HttpError(401, "Kullanıcı adı veya şifre hatalı.");
     }
     assertMachineAccess(user, machine);
-    if (!desk.ownerDesk) await terminalParmaginiBagla(desk, body.terminalParmak);
+    // Yetkili her bilgisayardan girebilir; terminal donanım bağı yalnız personel girişinde yazılır.
+    if (!desk.ownerDesk && user.role !== "owner") await terminalParmaginiBagla(desk, body.terminalParmak);
     const token = newToken();
     dbx.createSession(db, {
       token,
@@ -2519,6 +2549,7 @@ const routes = [
       parmakIzi: buBilgisayarParmakIzi() || "",
     });
     if (karar.durum !== "tamam") throw new HttpError(400, karar.hata || "Bu lisans numarası bulunamadı.");
+    terminalParmaklariniTemizle();
     await yeniIletisimGonder(numara, dbx.getSetting(db, "sahip_tc") || "", {
       eposta: dbx.getSetting(db, "owner_email") || "",
       telefon: dbx.getSetting(db, "firma_telefon") || "",
@@ -2553,6 +2584,7 @@ const routes = [
       const active = Boolean(body.active);
       if (item.ownerDesk && !active) throw new HttpError(400, "Ana makina kapatılamaz.");
       item.active = active;
+      if (!active && !item.ownerDesk) item.parmak = "";
       saveMachineList(list);
       audit(session, {
         action: "kullanici",
@@ -2673,6 +2705,31 @@ const routes = [
       entity: "user",
       entityId: user.id,
       summary: `${user.display_name} ${body.active === false ? "pasif yapıldı" : "yeniden açıldı"}.`,
+    });
+    return { ok: true };
+  }],
+  ["POST", "/api/staff/delete", async (req) => {
+    const session = requireOwner(req);
+    if (session.machine !== ownerDeskName()) throw new HttpError(403, "Personel silme ana makinadan yapılır.");
+    const body = await readBody(req);
+    checkActionPassword(body.actionPassword);
+    const id = Number(body.id);
+    const sonuc = dbx.deleteStaffUser(db, id);
+    if (!sonuc.tamam) throw new HttpError(400, sonuc.neden || "Personel silinemedi.");
+    const map = assignmentMap();
+    let degisti = false;
+    for (const [ad, deger] of Object.entries(map)) {
+      if (Number(deger) === id) {
+        map[ad] = null;
+        degisti = true;
+      }
+    }
+    if (degisti) dbx.setSetting(db, "machine_users", JSON.stringify(map));
+    audit(session, {
+      action: "kullanici",
+      entity: "user",
+      entityId: id,
+      summary: `Personel silindi: ${sonuc.ad}`,
     });
     return { ok: true };
   }],

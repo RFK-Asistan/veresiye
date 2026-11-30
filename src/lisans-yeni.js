@@ -33,9 +33,9 @@ function gunAraligi(once, sonra) {
 
 export function terminalHakkiOku(kayit) {
   const liste = Array.isArray(kayit?.ozellikler) ? kayit.ozellikler : [];
-  const hak = liste.find((oge) => oge && oge.kod === "terminal");
+  const hak = liste.find((oge) => oge && (oge.kod === "terminal" || String(oge.kod || "").startsWith("terminal-")));
   if (!hak) return { sinirsiz: false, adet: 0 };
-  if (hak.sinirsiz === true) return { sinirsiz: true, adet: null };
+  if (hak.sinirsiz === true || hak.sinirsiz === "true") return { sinirsiz: true, adet: null };
   return { sinirsiz: false, adet: Number(hak.adet) || 0 };
 }
 

@@ -5,7 +5,7 @@
   #error OutDir tanimli degil
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.3.2"
 #endif
 #ifndef SetupName
   #define SetupName "Veresiye-{#AppVersion}-Setup"

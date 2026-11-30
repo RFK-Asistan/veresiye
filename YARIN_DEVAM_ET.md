@@ -1,23 +1,74 @@
 # Yarın devam et / *** tetikleyicisi
 
-Tarih: 28.11.2026 00:40 (ev bilgisayarı, kullanıcı eczyu; birazdan devam)  
-Sürümler: Veresiye **1.2.7** · Lisans **1.1.2** — müşteri kartı, iletişim, TC bağı ve geçici giriş bulutta · **Git / GitHub mühürlenmedi**
+Tarih: 30.11.2026 17:19 (ev bilgisayarı)
 
-Güncel durak: **30.11.2026**. Veresiye kaynağı **1.3.0**. Eski 1.2.9 paketi duruyor. Lisans programı 1.1.3’te duruyor. Eski eczane lisansları bu yayınla iptal edilmez.
+Güncel durak: **30.11.2026 17:19**. Veresiye kaynağı **1.3.2** — kullanıcı onayıyla **en son stabil sürüm**. Terminal parmak taşıma düzeltmesi yerelde ve Cloudflare `veresiye-lisans-yeni` worker’da. Lisans programı 1.1.3’te duruyor. Eski eczane lisansları iptal edilmez. Dal `eczane-1.1.3`.
 
 ## *** / «nerede kalmıştık» ne demek
 
 Kullanıcı sohbette `***` veya «nerede kalmıştık» yazınca:
 
 1. Harici diskteki resmi kökü bul (`Veresiye-GitHub`; harf E: veya D: — Seagate).
-2. Bu dosyayı oku; **önce «29.11.2026 03:05» bölümünü** hatırlat. 28.11.2026 gece notu arşivdir.
+2. Bu dosyayı oku; **önce «30.11.2026 17:19» bölümünü** hatırlat. 30.11.2026 04:05 ve önceki notlar arşivdir.
 3. Kaldığımız yeri ve sıradaki işi söyle; izinsiz git commit/push yapma.
 4. Kurulu Veresiye’ye, `C:\ProgramData\Veresiye` verisine, üretim D1 lisanslarına izinsiz yazma.
 5. Yeni Ed25519 mühür **üretme**. Eski imzalı lisansları silme veya iptal etme.
 
 ---
 
-## 29.11.2026 03:05 — KALDIĞIMIZ YER (birazdan buradan devam)
+## 30.11.2026 17:19 — KALDIĞIMIZ YER (stabil 1.3.2)
+
+Kullanıcı: 1.3.2 stabil çalışıyor; GitHub’a gönder, git kaydı ve notları işle, çökmeye karşı kaynak güvence altına alınsın.
+
+### Yayın / paket
+
+- Kaynak sürüm: `1.3.2` (`src/version.js`, `kurulum/veresiye.iss`).
+- Kurulum: `kurulum\cikti\Veresiye-1.3.2-Setup.exe` (59.195.950 bayt, 30.11.2026 14:51). `kurulum/cikti` gitignore’da; paket yerelde durur.
+- Güncelleme zip: `kurulum\cikti\veresiye-guncelleme-1.3.2.zip` (+ sha256).
+- Test: 183 geçti, 1 atlandı, hata yok.
+- Cloudflare worker `veresiye-lisans-yeni` sürüm 12 (%100): terminal parmak izini yanlış addan doğru ada kota tüketmeden taşır. D1 + `YAYIN_SIRRI` korundu.
+
+### Bu pakette biten (1.3.1 → 1.3.2 özeti)
+
+- Ufuk girişi «bu bilgisayar zaten Ayla adına bağlı» hatası: kök neden Veresiye yerel `terminalParmaginiBagla` (parmak yanlış masaüstüne yazılmıştı; reddediyordu). Artık taşır.
+- Bulut `terminalBagla`: aynı donanım / aynı ad güncellemesi kota tüketmez; yeni PC kotayı aşarsa «Terminal hakkı doldu».
+- Yetkili (owner) terminal masaüstünden girince personel donanım bağı yazılmaz.
+- Personel silme, terminal parmak WebView yolu, offline debounce, terminal günsonu pad gizleme (önceki 1.3.1 işleri) 1.3.2’de duruyor.
+
+### Sıradaki söz
+
+Stabil 1.3.2 kaynak + git kaydı. Yeni özellik tahminle eklenmez. Kullanıcı sıradaki işi söyleyince devam.
+
+## 30.11.2026 04:05 — arşiv (1.3.0 notu)
+
+Kullanıcı not alınmasını istedi. Birazdan devam edilecek. Yeni geliştirme başlatılmadı. Git commit ve push yok.
+
+### Yayın
+
+- GitHub’da tek sürüm: https://github.com/RFK-Asistan/veresiye/releases/tag/v1.3.0 (Latest, taslak değil).
+- v1.2.9 GitHub’dan silindi. Yerel `kurulum\cikti\Veresiye-1.2.9-Setup.exe` duruyor. 1.2.8 ve 1.2.7 de duruyor.
+- Yeni kurulum: `D:\Veresiye-GitHub\kurulum\cikti\Veresiye-1.3.0-Setup.exe` (59.220.878 bayt).
+- Yayın öncesi test: 180 geçti, 1 atlandı, hata yok.
+- Dal `eczane-1.1.3`, `9393555`. Uzak dala push edilmedi. `master` açılmadı. `v1.3.0` etiketi varsayılan dalda; taşınmadı. Güncelleme programı git ağacını değil, sürüm dosyalarını indirir.
+- Geliştirme sunucusu 8733 kapısından indirildi. Kurulu programın kendi sunucusu açılsın diye kapatıldı. Çökme değil.
+
+### Bu oturumda sorulan
+
+Kullanıcı kurulu 1.3.0’da «Kurulum nasıl açılsın?» ekranındaydı. Deneme Eczanesi adının dışındaki yedekler açılmıyor sandı. Dosyalar okundu; hasta adı, telefon ve TC yazılmadı. Program adı yüzünden yedek reddetmiyor.
+
+- `Belgeler\Veresiye-Kaldirma-Yedekleri` içindeki `Veresiye_30.11.2026_03.35` ve `03.46` dosyaları boş kurulum kopyası. Kullanıcı ve kayıt yok. Seçilince aynı soru geri gelir.
+- Demir Eczanesi kaldırma dosyalarında giriş hesabı var, hasta ve hareket yok. Hesap, Deneme yedeğindeki hesaptan farklı.
+- Kayıt içeren tek kaldırma dosyası `veresiye-kaldirma-2026-11-28-210812--Deneme Eczanesi.db`: bir hasta kartı, dört hareket.
+- `E:\Deneme Eczanesi_30.11.2026_02.38_veresiye yedek_elle.db` (122.880 bayt) sağlam, şema 4. Kullanıcı, firma adı, hasta ve hareket yok. Yalnız 6 hazır içerik kalıbı var. Dosyanın yazma zamanı 28.11.2026 20:26; adı 30.11.2026 02:38 diyor. Boş kurulum kopyası.
+- Kullanıcıya bu dosyada program sorunu olmadığı söylendi. Boş dosya açılınca kurulum sorusu kalıyor.
+
+03:46’da bir kaldırma daha olmuş: `son-kaldirma.txt` ve `Veresiye_30.11.2026_03.46` dosyası. Bu not yazılırken `C:\ProgramData\Veresiye` yoktu. Kurulu programa ve ProgramData’ya yazılmadı.
+
+### Sıradaki söz
+
+Kullanıcı birazdan devam edecek. Nereden devam edeceğini o söyleyecek. Tahminle özellik eklenmez. GitHub’a yeniden sürüm konmaz. Eski eczane lisansları iptal edilmez.
+
+## 29.11.2026 03:05 — arşiv (o günkü yer)
 
 Kullanıcı durdu. Birazdan devam edilecek. Git commit, push ve GitHub yok. Kullanıcı bunu açıkça yazdı.
 

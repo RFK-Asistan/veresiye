@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { LisansDeposu } from "../lisans-yeni/depo.js";
-import { tcGecerli } from "../lisans-yeni/cekirdek.js";
+import { tcGecerli, terminalBagla } from "../lisans-yeni/cekirdek.js";
 import { BellekKapi, istekUygula } from "../lisans-yeni/worker.js";
 import { cevrimdisiUyari, yeniAktivasyonDene, yeniKayitKarari } from "../src/lisans-yeni.js";
 
@@ -388,11 +388,49 @@ test("terminal hakkı kadar bilgisayar bağlanır, fazlası reddedilir", async (
     numara: olusan.numara, parmakIzi: ana, terminalParmak: ikinci, ad: "Depo",
   }, ""), env);
   assert.equal(ret.status, 409);
-  assert.match((await ret.json()).hata, /başka bir bilgisayarda terminal/);
+  assert.match((await ret.json()).hata, /Terminal hakkı doldu/);
+  // Aynı donanımı yanlış addan doğru ada taşımak hak tüketmez.
+  const tasi = await istekUygula(istek("POST", "/v1/lisans/terminal", {
+    numara: olusan.numara, parmakIzi: ana, terminalParmak: terminal, ad: "Depo",
+  }, ""), env);
+  assert.equal(tasi.status, 200);
+  assert.equal((await depo.getir(olusan.numara)).terminaller.length, 1);
+  assert.equal((await depo.getir(olusan.numara)).terminaller[0].ad, "Depo");
+  const degistir = await istekUygula(istek("POST", "/v1/lisans/terminal", {
+    numara: olusan.numara, parmakIzi: ana, terminalParmak: ikinci, ad: "Depo",
+  }, ""), env);
+  assert.equal(degistir.status, 200);
+  assert.equal((await depo.getir(olusan.numara)).terminaller[0].parmak, ikinci);
   const yabanci = await istekUygula(istek("POST", "/v1/lisans/terminal", {
     numara: olusan.numara, parmakIzi: ikinci, terminalParmak: ikinci,
   }, ""), env);
   assert.equal(yabanci.status, 403);
+});
+
+test("yanlış ada bağlanan parmak doğru ada taşınır, kota korunur", () => {
+  const ayla = "1".repeat(64);
+  const ufuk = "2".repeat(64);
+  const kayit = {
+    ozellikler: [{ kod: "terminal", ad: "Terminal", adet: 2 }],
+    terminaller: [{ parmak: ayla, ad: "Ayla" }, { parmak: ufuk, ad: "Ufuk" }],
+  };
+  // Ufuk donanımı yanlışlıkla Ayla adına yazılmış gibi: Ayla slotundaki iz Ufuk PC.
+  const bozuk = {
+    ...kayit,
+    terminaller: [{ parmak: ufuk, ad: "Ayla" }],
+  };
+  const tasi = terminalBagla(bozuk, ufuk, "Ufuk");
+  assert.equal(tasi.hata, undefined);
+  assert.equal(tasi.kayit.terminaller.length, 1);
+  assert.equal(tasi.kayit.terminaller[0].ad, "Ufuk");
+  assert.equal(tasi.kayit.terminaller[0].parmak, ufuk);
+  const aylaGiris = terminalBagla(tasi.kayit, ayla, "Ayla");
+  assert.equal(aylaGiris.hata, undefined);
+  assert.equal(aylaGiris.kayit.terminaller.length, 2);
+  const adlar = aylaGiris.kayit.terminaller.map((o) => o.ad).sort();
+  assert.deepEqual(adlar, ["Ayla", "Ufuk"]);
+  const fazla = terminalBagla(aylaGiris.kayit, "3".repeat(64), "Depo");
+  assert.match(fazla.hata || "", /Terminal hakkı doldu/);
 });
 
 test("sınırsız terminal hakkı yeni bilgisayarları bağlamaya devam eder", async () => {

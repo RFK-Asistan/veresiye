@@ -194,25 +194,25 @@ test("hayır denirse program boşalır, önceki kayıt ve yedek durur", async ()
     previousVersion: "1.1.3",
     nextVersion: "1.1.4",
   });
-  const child = startServer(dataFile, backupDir, 8891);
+  const child = startServer(dataFile, backupDir, 8911);
   try {
-    const status = await waitReady(child, 8891);
+    const status = await waitReady(child, 8911);
     assert.equal(status.transferChoice, true);
     assert.equal(status.transferLocal, true);
     assert.equal(status.needsSetup, false);
-    const blocked = await fetch("http://127.0.0.1:8891/api/login", {
+    const blocked = await fetch("http://127.0.0.1:8911/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: "eczaci", password: "giris", machine: "Ana makina" }),
     });
     assert.equal(blocked.status, 409);
-    const choice = await fetch("http://127.0.0.1:8891/api/transfer-choice", {
+    const choice = await fetch("http://127.0.0.1:8911/api/transfer-choice", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ accept: false }),
     });
     assert.equal(choice.status, 200, child.log());
-    const again = await (await fetch("http://127.0.0.1:8891/api/status")).json();
+    const again = await (await fetch("http://127.0.0.1:8911/api/status")).json();
     assert.equal(again.transferChoice, false);
     assert.equal(again.needsSetup, true);
   } finally {

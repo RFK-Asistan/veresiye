@@ -9,7 +9,7 @@ import net from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { copyDatabaseFile, ensureScheduledBackup, restoreDatabaseFile, rotateFiles } from "../src/backup.js";
 import { resolveLocations } from "../src/paths.js";
-import { checkpointDatabase, createSession, createUser, customerBalance, customerDetail, deleteSession, getSession, insertAudit, addMember, hideTemplate, insertCustomer, insertMovement, listLedgerMovements, listRangeMovements, listTemplates, markDeleted, openDatabase, searchCustomers, statementRange, totals, withTransaction, updateMovement, getMovement, countGeriye } from "../src/db.js";
+import { checkpointDatabase, createSession, createUser, customerBalance, customerDetail, deleteSession, deleteStaffUser, getSession, insertAudit, addMember, hideTemplate, insertCustomer, insertMovement, listLedgerMovements, listRangeMovements, listTemplates, markDeleted, openDatabase, searchCustomers, statementRange, totals, withTransaction, updateMovement, getMovement, countGeriye } from "../src/db.js";
 import { hashPassword } from "../src/auth.js";
 import { acquireServerLock, lockPathFor } from "../src/instance.js";
 import { shutdownDatabase } from "../src/lifecycle.js";
@@ -48,6 +48,14 @@ test("bağlantı gelince form açıksa yazılanlar korunur", () => {
   const page = fs.readFileSync(path.resolve("public", "app.js"), "utf8");
   assert.equal(page.includes("yeniden denenecek"), false);
   assert.equal(page.includes("İşlem kaydedilmedi"), true);
+  assert.match(page, /OFFLINE_GECIKME_MS = 4000/);
+  assert.match(page, /async function terminalParmakAl/);
+  assert.match(page, /parmak-iste/);
+  assert.match(page, /data-act="delete-staff"/);
+  assert.match(page, /\/api\/staff\/delete/);
+  const sunucu = fs.readFileSync(path.resolve("src", "server.js"), "utf8");
+  assert.match(sunucu, /user\.role !== "owner"/);
+  assert.match(sunucu, /Yanlışlıkla başka terminale bağlanan donanımı doğru ada taşı/);
 });
 
 test("geri, kapatma ve enter güvenli yolu seçer", () => {
@@ -354,6 +362,36 @@ test("oturum sunucu yeniden açılınca durur ve çıkışta silinir", () => {
   again.close();
 });
 
+test("personel silinince oturum ve hatırlatma kayıtları kalkar", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "personel-sil-")), "v.db");
+  const db = openDatabase(file);
+  const login = hashPassword("giris1");
+  createUser(db, {
+    username: "eczaci", displayName: "Eczacı", passwordHash: login.hash, passwordSalt: login.salt,
+    role: "owner", createdAt: "2026-11-10T12:00:00.000Z",
+  });
+  const personel = hashPassword("personel");
+  const staffId = createUser(db, {
+    username: "ayse", displayName: "Ayşe", passwordHash: personel.hash, passwordSalt: personel.salt,
+    role: "staff", createdAt: "2026-11-10T12:00:00.000Z",
+  });
+  createSession(db, {
+    token: "staff-oturum",
+    userId: staffId,
+    machine: "PC2",
+    createdAt: "2026-11-10T12:00:00.000Z",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  });
+  const sahipRet = deleteStaffUser(db, 1);
+  assert.equal(sahipRet.tamam, false);
+  const sonuc = deleteStaffUser(db, staffId);
+  assert.equal(sonuc.tamam, true);
+  assert.equal(sonuc.ad, "Ayşe");
+  assert.equal(db.prepare("SELECT id FROM users WHERE id = ?").get(staffId), undefined);
+  assert.equal(db.prepare("SELECT token FROM sessions WHERE user_id = ?").get(staffId), undefined);
+  db.close();
+});
+
 test("gün sonu hareketleri tür tür ayrılır", () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gunsonu-")), "v.db");
   const db = openDatabase(file);
@@ -407,6 +445,8 @@ test("gün sonu hareketleri tür tür ayrılır", () => {
   assert.match(screen, /save-day-pdf/);
   assert.match(screen, /print-day-page/);
   assert.match(screen, /data-act="gunsonu-pad"/);
+  assert.match(screen, /GUNSONU_PAD_ANA/);
+  assert.match(screen, /function gunsonuPadListesi/);
   assert.match(screen, /class="statement-sheet day-sheet"/);
   assert.equal(screen.includes("Kasa toplamı"), false);
   assert.match(css, /#print-host \{ display: block; \}/);
@@ -1290,6 +1330,29 @@ test("program telefon, veresiye, tahsilat ve 24 saat kuralını uygular", async 
     body: { username: "eczaci", password: "yanlis", machine: "Ana makina" },
   });
   assert.equal(wrong.status, 401);
+
+  const ownerBack = await call("/api/login", {
+    method: "POST",
+    body: { username: "eczaci", password: "giris", machine: "Ana makina" },
+  });
+  assert.equal(ownerBack.status, 200);
+  const sil = await call("/api/staff/delete", {
+    method: "POST",
+    cookie: ownerBack.cookie,
+    body: { id: blocked.data.id, actionPassword: "yetkili" },
+  });
+  assert.equal(sil.status, 200);
+  const silindiLogin = await call("/api/login", {
+    method: "POST",
+    body: { username: "ayse", password: "personel", machine: "PC2" },
+  });
+  assert.equal(silindiLogin.status, 401);
+  const ayarlar = await call("/api/settings", { cookie: ownerBack.cookie });
+  assert.equal(ayarlar.status, 200);
+  assert.equal(ayarlar.data.users.some((user) => user.username === "ayse"), false);
+  assert.equal(ayarlar.data.machines?.PC2 ?? null, null);
+  const staffGone = await call("/api/me", { cookie: staffCookie });
+  assert.equal(staffGone.data.user, null);
 
   await new Promise((resolve) => {
     child.once("exit", resolve);

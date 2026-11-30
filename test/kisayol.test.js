@@ -86,5 +86,5 @@ test("kurulum masaüstü kısayolunu yeniler, eskiyi siler ve ikinci kez çoğal
   assert.match(script, /IconFilename: "\{app\}\\assets\\veresiye\.ico"/);
   assert.match(fs.readFileSync(path.resolve("kurulum", "paketle.ps1"), "utf8"), /win32icon/);
   assert.match(fs.readFileSync(path.resolve("masaustu", "VeresiyeMasaustu.cs"), "utf8"), /ExtractAssociatedIcon/);
-  assert.equal(fs.readFileSync(path.resolve("src", "version.js"), "utf8").includes('APP_VERSION = "1.3.0"'), true);
+  assert.equal(fs.readFileSync(path.resolve("src", "version.js"), "utf8").includes('APP_VERSION = "1.3.2"'), true);
 });

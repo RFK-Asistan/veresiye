@@ -396,7 +396,7 @@ export async function istekUygula(request, env, simdi = new Date().toISOString()
     if (!ana || ana !== parmakUygun(kayit.parmakIzi)) return json(403, { hata: "Ana makine doğrulanamadı." });
     const sonuc = terminalBagla(kayit, veri.terminalParmak, veri.ad);
     if (sonuc.hata) return json(409, { hata: sonuc.hata, terminalDolu: Boolean(sonuc.terminalDolu) });
-    if (sonuc.baglandi && typeof depo.yaz === "function") await depo.yaz(sonuc.kayit);
+    if ((sonuc.baglandi || sonuc.degisti) && typeof depo.yaz === "function") await depo.yaz(sonuc.kayit);
     const guncel = sonuc.kayit || kayit;
     return json(200, herkeseAcik(guncel));
   }

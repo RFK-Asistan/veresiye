@@ -460,6 +460,25 @@ export function setUserActive(db, id, active) {
   db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
 }
 
+export function deleteStaffUser(db, id) {
+  const user = findUser(db, id);
+  if (!user || user.role !== "staff") return { tamam: false, neden: "Personel seçin." };
+  const hatirlatmalar = db.prepare("SELECT id FROM task_reminders WHERE user_id = ?").all(id);
+  for (const row of hatirlatmalar) {
+    db.prepare("DELETE FROM task_reminder_hedef WHERE reminder_id = ?").run(row.id);
+    db.prepare("DELETE FROM task_reminder_olay WHERE reminder_id = ?").run(row.id);
+  }
+  db.prepare("DELETE FROM task_reminders WHERE user_id = ?").run(id);
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+  try {
+    db.prepare("DELETE FROM vade_gizle WHERE user_id = ?").run(id);
+  } catch {
+    /* tablo yoksa geç */
+  }
+  db.prepare("DELETE FROM users WHERE id = ? AND role = 'staff'").run(id);
+  return { tamam: true, ad: user.display_name };
+}
+
 export function createSession(db, session) {
   db.prepare(
     "INSERT INTO sessions (token, user_id, machine, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"
