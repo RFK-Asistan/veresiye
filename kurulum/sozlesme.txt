@@ -1,0 +1,19 @@
+﻿VERESİYE KULLANIM VE SORUMLULUK SÖZLEŞMESİ
+
+Bu metin, Doğan Yazılım tarafından sunulan Veresiye programının kurulması ve kullanılması için geçerlidir. Kuruluma devam edebilmek için metnin tamamını okumanız ve "Okudum, kabul ediyorum" seçeneğini işaretlemeniz gerekir. Kabul etmezseniz kuruluma devam edilmez ve program bilgisayarınıza kurulmaz.
+
+1. Programın sahibi Doğan Yazılım'dır. Kurulum size programı kendi işinizde kullanma hakkı verir. Programın mülkiyeti, kaynak kodu ve ticari hakları size devredilmez.
+
+2. Programı izinsiz çoğaltamaz, dağıtamaz, kiralayamaz, satamaz veya üçüncü kişilerin erişimine açamazsınız. Lisans numarasını, koruma düzenini veya kullanım sınırını aşacak biçimde kullanamazsınız. Yetkisiz kopyalama ve dağıtım yasaktır.
+
+3. Veresiye bir veresiye defteri programıdır. Hasta, müşteri, borç, tahsilat ve benzeri kayıtların doğru girilmesi, yasal sürelerde saklanması ve yedeklenmesi sizin sorumluluğunuzdadır. Program bir yedek alır; bu, sizin ayrıca yedek alma yükümlülüğünüzü kaldırmaz. Yedeği açmadan önce hangi dosyayı seçtiğinizi kontrol etmeniz gerekir.
+
+4. Program olduğu gibi sunulur. Kesintisiz, hatasız veya her bilgisayarda aynı sonucu verecek biçimde çalışacağına dair söz verilmez. İşletim sistemi, ağ, disk, virüs koruması ve üçüncü taraf hizmetlerden doğan aksaklıklar programın taahhüdü değildir.
+
+5. Yürürlükteki hukukun emredici hükümleri saklı kalmak kaydıyla Doğan Yazılım; programın kullanımından, kullanılamamasından, kayıtların kaybolmasından, yanlış veya eksik kayıttan, yedek seçiminden, lisansın sona ermesinden, kâr kaybından, iş kaybından, itibar kaybından ve diğer dolaylı veya manevi zararlardan sorumlu tutulamaz. Sorumluluk, ancak zorunlu hukuk kuralı açıkça emrediyorsa ve o kuralın izin verdiği ölçüyle sınırlıdır.
+
+6. Programı kuran ve kullanan kişi, bu kullanımdan doğan her türlü hukuki, mali ve cezai sonucun kendisine ait olduğunu kabul eder. Üçüncü kişilerin kişisel verilerinin işlenmesi için gerekli aydınlatma ve izinler kullanıcının yükümlülüğündedir.
+
+7. Lisans, bağlı olduğu süre ve koşullarla sınırlıdır. Programın kaldırılması, o bilgisayardaki lisans kaydının sona erdirilmesi için lisans hizmetine bildirilir. Kaldırma, ayrıca sakladığınız yedek dosyasını silmez. Yeni kurulumda yeni bir lisans numarası gerekebilir.
+
+8. Bu metin, zorunlu olarak vazgeçilemeyen yasal haklarınızı ortadan kaldırmaz. Bu haklar dışında, kuruluma devam etmeniz metni okuduğunuz ve kabul ettiğiniz anlamına gelir.

@@ -5,7 +5,7 @@
   #error OutDir tanimli degil
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.2.9"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef SetupName
   #define SetupName "Veresiye-{#AppVersion}-Setup"
@@ -36,9 +36,14 @@ CloseApplications=no
 RestartApplications=no
 SetupLogging=yes
 WizardStyle=modern
+LicenseFile=sozlesme.txt
 
 [Languages]
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
+
+[Messages]
+LicenseAccepted=Okudum, kabul ediyorum
+LicenseNotAccepted=Kabul etmiyorum
 
 [Types]
 Name: "ana"; Description: "Ana Bilgisayar Kurulumu"
@@ -379,6 +384,10 @@ var
 begin
   Exec('taskkill.exe', '/F /IM Veresiye.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM VeresiyeTerminal.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('sc.exe', 'stop Veresiye', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Cmd := 'Get-CimInstance Win32_Process | Where-Object { $_.Name -eq ''node.exe'' -and $_.CommandLine -like ''*src\server.js*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
+  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + Cmd + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(600);
   AppNode := ExpandConstant('{app}\runtime\node.exe');
   if AppNode <> '' then
   begin

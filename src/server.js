@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { startAnnouncer } from "./discover.js";
 import { clearTransferMarker, parkDatabaseFile, readTransferMarker } from "./aktarim.js";
 import { hashPassword, newToken, verifyPassword } from "./auth.js";
-import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, mirrorBackupFile, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan, yedekKlasorundeTcGuncelle } from "./backup.js";
+import { assertRestoreSource, backupCategoryOf, copyDatabaseFile, ensureBackupFolders, ensureBackupKeep, listBackupCatalog, manualBackupName, mirrorBackupFile, readBackupKeep, recoverInterruptedRestore, restoreFromClosedFile, rotateManual, rotateScheduled, scheduledBackupPlan, yedekKlasorundeTcGuncelle, yedekKopyaYolu } from "./backup.js";
 import * as dbx from "./db.js";
 import { acquireServerLock } from "./instance.js";
 import { shutdownDatabase } from "./lifecycle.js";
@@ -2712,6 +2712,7 @@ const routes = [
     return { name };
   }],
   ["POST", "/api/restore", async (req) => runRestore(req)],
+  ["POST", "/api/yedek-kopyala", async (req) => yedekKopyala(req)],
 ];
 
 function restoreWaitMs() {
@@ -2984,6 +2985,29 @@ async function runRestore(req) {
   } catch (error) {
     throw new HttpError(400, error.message || "Yedek dosyası seçilemedi.");
   }
+  return geriYukleKaynaktan(session, sourceFile, String(body.name || ""));
+}
+
+async function yedekKopyala(req) {
+  const session = requireOwner(req);
+  if (!anaMakina(session)) throw new HttpError(403, "Yedek kopyası yalnız ana makinada alınır.");
+  const body = await readBody(req);
+  let sourceFile = "";
+  let hedef = "";
+  try {
+    sourceFile = assertRestoreSource(BACKUP_DIR, body.category, body.name);
+    hedef = yedekKopyaYolu(sourceFile, body.klasor);
+  } catch (error) {
+    throw new HttpError(400, error.message || "Yedek kopyalanamadı.");
+  }
+  if (path.resolve(hedef).toLowerCase() === path.resolve(DATA).toLowerCase()) {
+    throw new HttpError(400, "Canlı defterin üzerine kopyalanmaz.");
+  }
+  fs.copyFileSync(sourceFile, hedef);
+  return { ok: true, file: hedef, message: `Yedek kopyalandı: ${hedef}` };
+}
+
+async function geriYukleKaynaktan(session, sourceFile, gorunenAd) {
   if (maintenance) throw new HttpError(503, "Geri yükleme sürüyor. Yeni kayıt alınmıyor.");
   maintenance = true;
   let closed = false;
@@ -3015,28 +3039,29 @@ async function runRestore(req) {
     const owner = applyOwnerAuth(authSnapshot);
     const token = continueOwnerSession(owner, authSnapshot?.machine || session.machine);
     const picked = listBackupCatalog(BACKUP_DIR);
-    const chosen = [...picked.daily, ...picked.manual, ...picked.update, ...picked.legacy, ...picked.restore]
-      .find((file) => file.name === String(body.name));
+    const ad = String(gorunenAd || path.basename(sourceFile));
+    const chosen = [...picked.daily, ...picked.manual, ...picked.update, ...picked.legacy, ...picked.restore, ...picked.uninstall]
+      .find((file) => file.name === ad);
     try {
       audit(owner ? { ...session, id: owner.id, username: owner.username, display_name: owner.display_name } : session, {
         action: "yedek",
         entity: "backup",
         entityId: 0,
-        summary: `Yedek geri yüklendi: ${body.name}`,
+        summary: `Yedek geri yüklendi: ${ad}`,
       });
     } catch { /* geri yüklenen kayıt denetimi yazılamadı */ }
     broadcast();
-    const when = chosen ? `${chosen.date} ${chosen.time}` : String(body.name);
-    logLine(`Geri yükleme tamamlandı: ${body.name}`);
+    const when = chosen ? `${chosen.date} ${chosen.time}` : ad;
+    logLine(`Geri yükleme tamamlandı: ${ad}`);
     const message = `Geri yükleme tamamlandı. ${when} yedeği açıldı. Giriş ve yetkili şifreleriniz aynı kaldı.`;
     if (token) {
       return {
         status: 200,
         headers: { "Set-Cookie": cookie(token) },
-        body: { ok: true, name: String(body.name), date: chosen?.date || "", time: chosen?.time || "", message },
+        body: { ok: true, name: ad, date: chosen?.date || "", time: chosen?.time || "", message },
       };
     }
-    return { ok: true, name: String(body.name), date: chosen?.date || "", time: chosen?.time || "", message };
+    return { ok: true, name: ad, date: chosen?.date || "", time: chosen?.time || "", message };
   } catch (error) {
     if (error?.maintenance) {
       usable = false;
@@ -3142,6 +3167,59 @@ function matchRoute(method, url) {
   return null;
 }
 
+function yedekDosyasiniYaz(req, res, url) {
+  const session = requireOwner(req);
+  if (!anaMakina(session)) throw new HttpError(403, "Yedek dosyası yalnız ana makinadan alınır.");
+  let file = "";
+  try {
+    file = assertRestoreSource(BACKUP_DIR, url.searchParams.get("category"), url.searchParams.get("name"));
+  } catch (error) {
+    throw new HttpError(400, error.message || "Yedek dosyası seçilemedi.");
+  }
+  const ad = path.basename(file).replace(/["\r\n]/g, "");
+  res.writeHead(200, {
+    "content-type": "application/octet-stream",
+    "content-length": fs.statSync(file).size,
+    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(ad)}`,
+    "cache-control": "no-store",
+  });
+  fs.createReadStream(file).pipe(res);
+}
+
+async function restoreDosyasiniAl(req, res) {
+  const session = requireOwner(req);
+  if (!anaMakina(session)) throw new HttpError(403, "Yedek yalnız ana makinada açılır.");
+  let sifre = "";
+  try { sifre = decodeURIComponent(String(req.headers["x-veresiye-yetkili"] || "")); } catch { sifre = ""; }
+  checkActionPassword(sifre);
+  const limit = 250 * 1024 * 1024;
+  const govde = await new Promise((resolve, reject) => {
+    const parcalar = [];
+    let boyut = 0;
+    req.on("data", (chunk) => {
+      boyut += chunk.length;
+      if (boyut > limit) {
+        reject(new HttpError(413, "Yedek dosyası çok büyük."));
+        req.destroy();
+        return;
+      }
+      parcalar.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(parcalar)));
+    req.on("error", reject);
+  });
+  if (!govde.length) throw new HttpError(400, "Yedek dosyası seçilmedi.");
+  const gecici = path.join(os.tmpdir(), `veresiye-secilen-${crypto.randomBytes(8).toString("hex")}.db`);
+  fs.writeFileSync(gecici, govde);
+  try {
+    const sonuc = await geriYukleKaynaktan(session, gecici, "seçilen dosya");
+    if (sonuc && sonuc.headers && sonuc.body) send(res, sonuc.status || 200, sonuc.body, sonuc.headers);
+    else send(res, 200, sonuc);
+  } finally {
+    fs.rmSync(gecici, { force: true });
+  }
+}
+
 function guncellemePaketiniYaz(req, res) {
   if (!yerelAgIstegi(req.socket?.remoteAddress)) {
     send(res, 403, { error: "Güncelleme paketi yalnız yerel ağdan alınır." });
@@ -3171,6 +3249,10 @@ async function handleApi(req, res) {
     guncellemePaketiniYaz(req, res);
     return;
   }
+  if (req.method === "GET" && url.pathname === "/api/yedek-dosya") {
+    yedekDosyasiniYaz(req, res, url);
+    return;
+  }
   if (kilitVar() && req.method !== "GET" && req.method !== "HEAD") {
     send(res, 503, { error: "Güncelleme sürüyor. Yeni kayıt alınmıyor." });
     return;
@@ -3184,6 +3266,10 @@ async function handleApi(req, res) {
         send(res, 409, { error: "Önce kayıt aktarımı seçilmeli." });
         return;
       }
+    }
+    if (req.method === "POST" && url.pathname === "/api/restore-dosya") {
+      await restoreDosyasiniAl(req, res);
+      return;
     }
     const match = matchRoute(req.method, url);
     if (!match) {
@@ -3352,22 +3438,32 @@ if (startedDirectly) {
     kilitSil();
     if (guncellemeAcik({ kok: ROOT })) {
       const gunluk = LOG_DIR || path.join(programDataRoot(), "Loglar");
-      setTimeout(() => {
-        anaMakineyiKontrolEt({
-          mevcut: APP_VERSION,
-          kok: ROOT,
-          veriDosyasi: DATA,
-          yedekKlasoru: BACKUP_DIR,
-          gunluk,
-          port: PORT,
-          hizmet: true,
-          aktifIslem: () => activeApi,
-          log: (message) => {
-            logLine(`Güncelleme: ${message}`);
-            guncellemeGunlugu(gunluk, message);
-          },
-        }).catch((error) => logLine(`Güncelleme: ${error.message}`));
-      }, 400);
+      const gecikmeler = [400, 8000, 20000, 45000, 90000];
+      const guncellemeyiDene = (deneme) => {
+        setTimeout(() => {
+          anaMakineyiKontrolEt({
+            mevcut: APP_VERSION,
+            kok: ROOT,
+            veriDosyasi: DATA,
+            yedekKlasoru: BACKUP_DIR,
+            gunluk,
+            port: PORT,
+            hizmet: true,
+            aktifIslem: () => activeApi,
+            log: (message) => {
+              logLine(`Güncelleme: ${message}`);
+              guncellemeGunlugu(gunluk, message);
+            },
+          }).then((sonuc) => {
+            const tekrar = ["zaman-asimi", "cevrimdisi", "erisim-hatasi", "bekle"].includes(sonuc?.durum);
+            if (tekrar && deneme + 1 < gecikmeler.length) guncellemeyiDene(deneme + 1);
+          }).catch((error) => {
+            logLine(`Güncelleme: ${error.message}`);
+            if (deneme + 1 < gecikmeler.length) guncellemeyiDene(deneme + 1);
+          });
+        }, gecikmeler[deneme]);
+      };
+      guncellemeyiDene(0);
     }
     try {
       const ozet = lisansOzeti();

@@ -1761,7 +1761,7 @@ function backupSize(bytes) {
 function backupTable(title, rows, empty, selectable) {
   const sil = Boolean(state.me?.ownerDesk);
   const body = rows.length
-    ? `<table><thead><tr>${sil ? "<th></th>" : ""}<th>Dosya</th><th>Tarih</th><th>Saat</th><th>Boyut</th>${selectable ? "<th></th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr>${sil ? `<td><input type="checkbox" data-yedek-sec data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" aria-label="Silinecek yedek"></td>` : ""}<td>${esc(row.name || "")}</td><td>${esc(row.date ? formatYmd(row.date) : "")}</td><td>${esc(row.time || "—")}</td><td>${esc(backupSize(row.bytes))}</td>${selectable ? `<td><button class="btn slim" type="button" data-act="restore-ask" data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" data-date="${esc(row.date || "")}" data-time="${esc(row.time || "")}">Geri yükle</button></td>` : ""}</tr>`).join("")}</tbody></table>`
+    ? `<table><thead><tr>${sil ? "<th></th>" : ""}<th>Dosya</th><th>Tarih</th><th>Saat</th><th>Boyut</th>${selectable ? "<th></th>" : ""}</tr></thead><tbody>${rows.map((row) => `<tr data-yedek-satir="1" data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" data-file="${esc(row.file || "")}">${sil ? `<td><input type="checkbox" data-yedek-sec data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" aria-label="Silinecek yedek"></td>` : ""}<td>${esc(row.name || "")}<div class="yedek-yol">${esc(row.file || "")}</div></td><td>${esc(row.date ? formatYmd(row.date) : "")}</td><td>${esc(row.time || "—")}</td><td>${esc(backupSize(row.bytes))}</td>${selectable ? `<td><button class="btn slim" type="button" data-act="restore-ask" data-category="${esc(row.category || "")}" data-name="${esc(row.name || "")}" data-date="${esc(row.date || "")}" data-time="${esc(row.time || "")}">Geri yükle</button></td>` : ""}</tr>`).join("")}</tbody></table>`
     : `<p class="muted">${empty}</p>`;
   return `<h3>${title}</h3>${body}`;
 }
@@ -1934,6 +1934,10 @@ function ayarBaglantiMetni(data) {
 
 function ayarYedekBolumu(data) {
   return `${ayarBaglantiMetni(data)}
+    <div class="panel">
+      <button class="btn primary" type="button" data-act="yedek-dosya-ac">Dosya yedekten aç</button>
+      <p class="muted">Bilgisayarınızdaki bir yedek dosyasını seçer. Seçilen dosya şu anki defterin yerine açılır. Açılmadan önce mevcut defterin güvenlik kopyası alınır. Listedeki bir yedeğin üstüne sağ tıklayınca o dosya başka bir klasöre kopyalanır.</p>
+    </div>
     <div class="islem-padler yedek-padler">
       ${YEDEK_PADLERI.map(([id, ad]) => `<button class="islem-pad" type="button" data-act="yedek-pad" data-bolum="${id}"><span>${ad}</span></button>`).join("")}
     </div>`;
@@ -3382,7 +3386,87 @@ function connectSse() {
   };
 }
 
+function yedekMenusuKapat() {
+  document.querySelector(".yedek-menu")?.remove();
+}
+
+function yedekMenusuAc(x, y, veri) {
+  yedekMenusuKapat();
+  const menu = document.createElement("div");
+  menu.className = "yedek-menu";
+  menu.style.left = `${Math.max(8, x)}px`;
+  menu.style.top = `${Math.max(8, y)}px`;
+  menu.innerHTML = `<button type="button" data-act="yedek-kopyala" data-category="${esc(veri.category || "")}" data-name="${esc(veri.name || "")}">Başka konuma kopyala</button>`;
+  document.body.appendChild(menu);
+}
+
+async function yedegiBaskaYereKopyala(category, name) {
+  const klasorPenceresi = () => {
+    openModal(`
+      <h3>Başka konuma kopyala</h3>
+      <p>Yedeğin kopyalanacağı klasörün yolunu yazın. Klasör bu bilgisayarda duruyor olmalı.</p>
+      <label><span>Klasör yolu</span><input id="yedek-hedef" placeholder="C:\\Users\\...\\Documents"></label>
+      <p class="error" id="form-error"></p>
+      <div class="row-actions">
+        <button class="btn primary" type="button" data-act="yedek-kopyala-yol" data-category="${esc(category)}" data-name="${esc(name)}">Kopyala</button>
+        <button class="btn" type="button" data-act="close-modal">Vazgeç</button>
+      </div>
+    `, [["Esc", "Vazgeç"]]);
+  };
+  if (!window.showSaveFilePicker) {
+    klasorPenceresi();
+    return;
+  }
+  let hedef;
+  try {
+    hedef = await window.showSaveFilePicker({
+      suggestedName: name,
+      types: [{ description: "Veresiye yedeği", accept: { "application/octet-stream": [".db"] } }],
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    klasorPenceresi();
+    return;
+  }
+  const yanit = await fetch(`/api/yedek-dosya?category=${encodeURIComponent(category)}&name=${encodeURIComponent(name)}`, { credentials: "same-origin" });
+  if (!yanit.ok) {
+    const data = await yanit.json().catch(() => ({}));
+    throw new Error(data.error || "Yedek kopyalanamadı.");
+  }
+  const yazici = await hedef.createWritable();
+  await yazici.write(await yanit.blob());
+  await yazici.close();
+  toast("Yedek seçilen konuma kopyalandı.");
+}
+
+async function secilenYedegiAc() {
+  const file = $("#yedek-dosya")?.files?.[0];
+  if (!file) throw new Error("Yedek dosyası seçin.");
+  const password = $("#restore-password")?.value || "";
+  if (!state.online) throw new Error(`${MAIN_OFFLINE_TITLE}. İşlem kaydedilmedi.`);
+  const response = await fetch("/api/restore-dosya", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "x-veresiye-yetkili": encodeURIComponent(password) },
+    body: file,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Yedek açılamadı.");
+  closeModal();
+  toast(data.message || "Geri yükleme tamamlandı.");
+  state.view = "bugun";
+  await boot();
+}
+
+document.addEventListener("contextmenu", (event) => {
+  const satir = event.target.closest?.("[data-yedek-satir]");
+  if (!satir || !state.me?.ownerDesk) return;
+  event.preventDefault();
+  yedekMenusuAc(event.clientX, event.clientY, satir.dataset);
+});
+
 document.addEventListener("click", async (event) => {
+  if (!event.target.closest(".yedek-menu")) yedekMenusuKapat();
   const target = event.target.closest("[data-act]");
   if (!target) return;
   const act = target.dataset.act;
@@ -3781,6 +3865,36 @@ document.addEventListener("click", async (event) => {
       await api("/api/lisans-yeni", { method: "POST", body: { numara } });
       toast("Yeni lisans kaydedildi.");
       await showView("ayar");
+    } else if (act === "yedek-dosya-ac") {
+      openModal(`
+        <h3>Dosya yedekten aç</h3>
+        <p>Seçeceğiniz yedek dosyası şu anki defterin yerine açılır. Bu yedekte olmayan kayıtlar ekrandan kalkar. İşlemden önce mevcut verinin güvenlik kopyası alınır.</p>
+        <label><span>Yedek dosyası</span></label>
+        <div class="dosya-sec-satir">
+          <label class="btn slim sari" for="yedek-dosya">Dosya seç</label>
+          <input id="yedek-dosya" type="file" accept=".db,application/octet-stream">
+          <span id="yedek-dosya-ad">Dosya seçilmedi</span>
+        </div>
+        <label><span>Yetkili şifresi</span><input id="restore-password" type="password" autofocus></label>
+        <p class="error" id="form-error"></p>
+        <div class="row-actions">
+          <button class="btn primary" type="button" data-act="yedek-dosya-ac-git">Dosya yedekten aç</button>
+          <button class="btn" type="button" data-act="close-modal">Vazgeç</button>
+        </div>
+      `, [["Esc", "Vazgeç"]]);
+    } else if (act === "yedek-dosya-ac-git") {
+      await secilenYedegiAc();
+    } else if (act === "yedek-kopyala") {
+      document.querySelector(".yedek-menu")?.remove();
+      await yedegiBaskaYereKopyala(target.dataset.category, target.dataset.name);
+    } else if (act === "yedek-kopyala-yol") {
+      const klasor = $("#yedek-hedef")?.value || "";
+      const result = await api("/api/yedek-kopyala", {
+        method: "POST",
+        body: { category: target.dataset.category, name: target.dataset.name, klasor },
+      });
+      closeModal();
+      toast(result.message || "Yedek kopyalandı.");
     } else if (act === "backup-now") {
       const result = await api("/api/backup", { method: "POST" });
       toast(`Yedek alındı: ${result.name}`);
@@ -3831,6 +3945,12 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target?.id === "yedek-dosya") {
+    const ad = event.target.files?.[0]?.name || "Dosya seçilmedi";
+    const yazi = $("#yedek-dosya-ad");
+    if (yazi) yazi.textContent = ad;
+    return;
+  }
   if (event.target?.id !== "puan-filtre") return;
   state.puanFiltre = event.target.value;
   paintLedger();

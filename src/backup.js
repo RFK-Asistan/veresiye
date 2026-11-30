@@ -824,3 +824,27 @@ export function listBackups(dir) {
   const catalog = listBackupCatalog(dir);
   return [...catalog.daily, ...catalog.manual, ...catalog.legacy, ...catalog.safety];
 }
+
+export function yedekKopyaYolu(kaynakDosya, hedefKlasor) {
+  const kaynak = path.resolve(String(kaynakDosya || ""));
+  if (!kaynak || !fs.existsSync(kaynak) || !fs.statSync(kaynak).isFile()) {
+    throw new Error("Yedek dosyası bulunamadı.");
+  }
+  const klasor = path.resolve(String(hedefKlasor || ""));
+  if (!klasor || !fs.existsSync(klasor) || !fs.statSync(klasor).isDirectory()) {
+    throw new Error("Kopyalanacak klasör bulunamadı.");
+  }
+  const ad = path.basename(kaynak);
+  if (!ad || ad !== path.basename(ad) || ad.includes("..")) throw new Error("Yedek dosyası seçilemedi.");
+  const ayniKlasor = (dosya) => path.dirname(dosya).toLowerCase() === klasor.toLowerCase();
+  let hedef = path.resolve(klasor, ad);
+  if (!ayniKlasor(hedef)) throw new Error("Kopyalanacak klasör geçersiz.");
+  let sira = 1;
+  while (fs.existsSync(hedef) && sira < 100) {
+    const govde = ad.replace(/\.db$/i, "");
+    hedef = path.resolve(klasor, `${govde}_${String(sira).padStart(2, "0")}.db`);
+    sira += 1;
+  }
+  if (!ayniKlasor(hedef) || fs.existsSync(hedef)) throw new Error("Kopya adı çakıştı.");
+  return hedef;
+}

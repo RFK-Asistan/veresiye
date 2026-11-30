@@ -3,7 +3,7 @@
 Tarih: 28.11.2026 00:40 (ev bilgisayarı, kullanıcı eczyu; birazdan devam)  
 Sürümler: Veresiye **1.2.7** · Lisans **1.1.2** — müşteri kartı, iletişim, TC bağı ve geçici giriş bulutta · **Git / GitHub mühürlenmedi**
 
-Güncel durak: **30.11.2026**. Veresiye kaynağı **1.2.9**. Eski 1.2.8 paketi duruyor. Lisans programı 1.1.3’te duruyor. Eski eczane lisansları bu yayınla iptal edilmez.
+Güncel durak: **30.11.2026**. Veresiye kaynağı **1.3.0**. Eski 1.2.9 paketi duruyor. Lisans programı 1.1.3’te duruyor. Eski eczane lisansları bu yayınla iptal edilmez.
 
 ## *** / «nerede kalmıştık» ne demek
 
@@ -40,7 +40,7 @@ Eski dosyaların üzerine yazılmadı. Bu makinedeki kurulu Veresiye’ye ve `C:
 - Terminal: Veresiye programına `Terminal` yazılır, yeni lisansta Adet veya Sınırsız seçilir. Adet kadar terminal adı çıkar. Her terminal ilk kurulduğu bilgisayara bağlanır. İkinci bilgisayar «Bu lisansla daha önceden başka bir bilgisayarda terminal kurulumu aktive edilmiştir.» der. Hak yoksa «Bu lisansta terminal hakkı yok.» Sınırsızda «Bilgisayar ekle» durur.
 - Veresiye yalnız `terminal` kodunu kilitler. Başka bir ad lisansa yazılır ve buluttan geri okunur; ilgili ekran kendiliğinden kapanmaz.
 - Yeni lisansta 7 gün kuralı var. Aynı gün çevrimdışı uyarı 7’dir, sonraki gün 6’ya düşer. Yedi takvim günü dolunca «İnternet bağlantısı 7 gündür doğrulanamadı. Program erişimi askıya alındı.» İnternet dönünce sayaç 7 olur. İptal, askı ve bulunamayan numara beklemez. Saat geriye alınmışsa «Bilgisayar saati lisans kontrolünden geri. Kayıt doğrulanamadı.»
-- Bir lisans bir ana makineye bağlanır. Cihaz alanı ek makine açmaz. Eski imzalı Doğan `YRHZ-TWMJ-6XZZ-FXC5` ve Ayhan `3PNQ-Z9L5-DMUT-KWUG` bu üç kuralın dışındadır. İptal edilmezler. `2CT2` silinmez.
+- Bir lisans bir ana makineye bağlanır. Cihaz alanı ek makine açmaz. Eski imzalı eczane lisansları bu üç kuralın dışındadır. İptal edilmezler.
 - Şema 4. Terminal istemcisindeki sürüm yazısı `1.1.8` olarak kalır.
 
 ### Sıradaki söz
@@ -53,7 +53,7 @@ Sonraki oturum bu cümleden devam eder. Git ve GitHub açılmaz.
 
 Yedek açılışındaki firma adı ve TC eşleşmesi kalktı. Kurulumda «Dosya seç» ve Ayarlar’daki geri yükleme, yedeğin kime ait olduğunu sormaz. Ayarlardaki yetkili şifresi durur. Eski yedek adları açılır.
 
-Yeni yedek adı: `Ayhan Eczanesi_29.11.2026_15.49_veresiye yedek_elle.db`. Yol son eki `elle`, `günlük`, `kaldırma`, `güncelleme` veya `geri yükleme` olur. Aynı dakikada ikincisi `_02` ile biter. Firma adı yoksa ad `Veresiye` ile başlar. Ayarlar listesinde dosya adı görünür.
+Yeni yedek adı: `Firma_29.11.2026_15.49_veresiye yedek_elle.db`. Yol son eki `elle`, `günlük`, `kaldırma`, `güncelleme` veya `geri yükleme` olur. Aynı dakikada ikincisi `_02` ile biter. Firma adı yoksa ad `Veresiye` ile başlar. Ayarlar listesinde dosya adı görünür.
 
 ## 28.11.2026 gece — arşiv (o geceki yer)
 
@@ -63,7 +63,7 @@ Ev bilgisayarı. Kaynak yazıldı ve ayrı Worker ayağa kalktı. Eski üretim W
 
 Yeni lisans yolu mühürsüz olur. Lisans programı Windows hesabına mühür koymaz. İmza anahtarı ve anahtar parmak izi yeni lisansta olmaz. Oluşturma, değiştirme, iptal ve liste Cloudflare Worker üzerindedir. Her bilgisayar aynı tek yayın sırrıyla yazar.
 
-Eski eczaneler kesilmez. Aynı lisans numarası kalır (`YRHZ-TWMJ-6XZZ-FXC5` ve diğerleri). Buluttaki eski imzalı belge silinmez ve iptal edilmez. Eski Veresiye bu belgeyi okumaya devam eder. Yeni Veresiye aynı numarayı Cloudflare kaydından da kabul eder. Müşteri defteri lisansın içinde değildir. `veresiye.db` yerinde kalır. Yerinde güncelleme veri klasörünü değiştirmez. GitHub’a sürüm koymak lisansı iptal etmez.
+Eski eczaneler kesilmez. Aynı lisans numaraları kalır. Buluttaki eski imzalı belge silinmez ve iptal edilmez. Eski Veresiye bu belgeyi okumaya devam eder. Yeni Veresiye aynı numarayı Cloudflare kaydından da kabul eder. Müşteri defteri lisansın içinde değildir. `veresiye.db` yerinde kalır. Yerinde güncelleme veri klasörünü değiştirmez. GitHub’a sürüm koymak lisansı iptal etmez.
 
 28.11 öğleden sonra plan netleşti ve kaynak uygulandı. Eski numaralar şimdi eşlenmedi. Doğan ve Ayhan eski imzalı lisansla çalışmaya devam eder. Yeni numaralar, bulut denemesi sağlıklı olduktan sonra ayrıca verilir. Bugün o deneme geçti.
 
@@ -96,7 +96,7 @@ Kaynakta `POST /v1/lisans/imzala-yayin` yazılı. Canlıda `OZEL_TOHUM` yok. İm
 
 ### 28.11 gece — müşteri kartı
 
-Yeni Worker’a iletişim, TC bağı, askıya alma ve geçici giriş eklendi. Eski `veresiye-lisans` ve YRHZ’ye dokunulmadı. Herkese açık okuma TC ve iletişim vermez. Sağlık hâlâ `kapi: true`.
+Yeni Worker’a iletişim, TC bağı, askıya alma ve geçici giriş eklendi. Eski `veresiye-lisans` ve eski eczane lisansına dokunulmadı. Herkese açık okuma TC ve iletişim vermez. Sağlık hâlâ `kapi: true`.
 
 Lisans 1.1.2: satırda kopyala; satıra tıklayınca kart (askıya al, aktifleştir, iptal, süre, TC, geçici giriş). Solda «Yeni müşteriler». Buluta ulaşılamazsa «Lisans bulutuna ulaşılamadı.» Oturum düşünce kağıt şifresi yeniden sorulur.
 
@@ -111,7 +111,7 @@ Bu makineye kurulmadı. Diğer bilgisayarda ikisi de yerinde kurulur. Firma adı
 
 ### 28.11.2026 22:09 — kullanıcı onayı
 
-Kullanıcı lisanslama programı ile Veresiye’nin tam uyum içinde çalıştığını bildirdi. 1.1.2 ve 1.2.7 denemesi geçmiş sayılır. Eski imzalı lisanslar ve YRHZ duruyor. GitHub bu onayla yapılmadı.
+Kullanıcı lisanslama programı ile Veresiye’nin tam uyum içinde çalıştığını bildirdi. 1.1.2 ve 1.2.7 denemesi geçmiş sayılır. Eski imzalı lisanslar duruyor. GitHub bu onayla yapılmadı.
 
 Şimdi lisans programındaki detaylara devam edilir. Lisans kurulum paketi, bu detaylar bitince alınır. Veresiye kaynağına bu arada başlanmaz.
 
@@ -119,33 +119,33 @@ Kullanıcı lisanslama programı ile Veresiye’nin tam uyum içinde çalıştı
 
 Veresiye düzeltmeleri, lisans detayları bittikten sonra. Yeni Veresiye sürümü ve kurulum paketi, aşağıdaki liste bitince alınır. Kurulu 1.2.7’nin üzerine yazılmaz.
 
-1. 7 gün kuralı. Yeni lisansta ana makina 7 günde bir buluta ulaşamazsa yeni kayıt durur ve lisans kapısına düşer. İnternet yokken kalan gün kullanıcıya yazılır: «7 gün içinde internet bağlantınızı yapmanız gerekiyor, aksi takdirde program erişiminiz askıya alınacaktır.» Sayı her gün düşer. Bağlantı tutunca sayaç 7’ye döner. Eski imzalı Doğan ve Ayhan lisanslarına uygulanmaz.
-2. Bir lisans, bir makine. Kullanıcı 29.11.2026’da bunu yeni Veresiye sürümünün değişiklik listesine yazdırdı; atlanmaz. Kaynak aynı gece yazıldı ve yeni lisans bulutuna kondu. Kurulu 1.2.7 bunu uygulamaz. Bir sonraki Veresiye paketi bunu içermeden alınmaz. İlk doğrulayan bilgisayar bağlanır. İkinci bilgisayar «Bu lisans başka bir bilgisayara bağlı. Yeni bir lisans numarası gerekir.» der ve program açılmaz. Aynı bilgisayara yeniden kurmak çalışır. Eski imzalı Doğan ve Ayhan lisanslarına yeni bir bağ eklenmez.
+1. 7 gün kuralı. Yeni lisansta ana makina 7 günde bir buluta ulaşamazsa yeni kayıt durur ve lisans kapısına düşer. İnternet yokken kalan gün kullanıcıya yazılır: «7 gün içinde internet bağlantınızı yapmanız gerekiyor, aksi takdirde program erişiminiz askıya alınacaktır.» Sayı her gün düşer. Bağlantı tutunca sayaç 7’ye döner. Eski imzalı eczane lisanslarına uygulanmaz.
+2. Bir lisans, bir makine. Kullanıcı 29.11.2026’da bunu yeni Veresiye sürümünün değişiklik listesine yazdırdı; atlanmaz. Kaynak aynı gece yazıldı ve yeni lisans bulutuna kondu. Kurulu 1.2.7 bunu uygulamaz. Bir sonraki Veresiye paketi bunu içermeden alınmaz. İlk doğrulayan bilgisayar bağlanır. İkinci bilgisayar «Bu lisans başka bir bilgisayara bağlı. Yeni bir lisans numarası gerekir.» der ve program açılmaz. Aynı bilgisayara yeniden kurmak çalışır. Eski imzalı eczane lisanslarına yeni bir bağ eklenmez.
 3. Kullanıcının daha sonra sıralayacağı diğer Veresiye düzeltmeleri.
 
 Ayrıca, bu listenin dışında:
 
-- Doğan ve Ayhan için yeni numaralar. Onlar ana makinada Lisans Bilgileri’nden kaydedince eski numara ancak o zaman boşa düşer.
+- Eski eczaneler için yeni numaralar. Ana makinada Lisans Bilgileri’nden kaydedilince eski numara ancak o zaman boşa düşer.
 - Eski sistemi silmek en son. Test kayıtları, iki gerçek eczane yeni numaraya geçmeden silinmez.
 - GitHub, ayrı onayla.
 
 28.11.2026 22:30 — Lisanslar ve Yeni lisans listelerinin en sağına Sil sütunu eklendi. İlk işaret iptal eder ve kaydı listede bırakır. Veresiye kapandıktan sonra aynı kutu kaydı listeden ve buluttan siler. Yayın sırrı yerinde. Kurulum paketi alınmadı; deneme `main.py` ile.
 
-28.11.2026 22:34 — Listeden silinmiş olan `2CT2-QE2Y-BKAV-RQ3A` (Deneme Eczanesi) buluta iptal olarak geri yazıldı. Veresiye açıkken bir sonraki yoklamada kapanır.
+28.11.2026 22:34 — Listeden silinmiş olan deneme kaydı buluta iptal olarak geri yazıldı. Veresiye açıkken bir sonraki yoklamada kapanır.
 
 28.11.2026 23:19 — İptal eski kayıtlar `3TWH-3PDF-R4FG-U5BV`, `52L9-VVZR-5GM4-MFC4`, `LK7A-KKQY-GJG2-DDJV` ve `6HXR-C5QR-AN4C-2EMQ` yerel listeden ve üretim bulutundan silindi. Ekran yenilenmediği için «Lisans bulunamadı» göründü.
 
-28.11.2026 23:35 — `HDRR-Q6WY-SZ7T-B9A6` (Demir) bu bilgisayardaki mühürle iptal edilip buluta yazıldı. `FEHF-22G4-5BK5-5PGS` (deva) bulutta zaten iptaldi; yerel liste ona çekildi. İkisi listede İptal olarak duruyor, henüz silinmedi. `YRHZ` ve `3PNQ` aktif. Buluta mühür konmadı.
+28.11.2026 23:35 — İki deneme kaydı iptal olarak duruyor, henüz silinmedi. Eski eczane lisansları aktif. Buluta mühür konmadı.
 
-28.11.2026 23:43 — `LY-2026-000001` bulutun kabul etmediği eski numaraydı; bulutta satırı yoktu. Yerel listeden silindi. Aktif Ayhan `3PNQ` duruyor.
+28.11.2026 23:43 — Bulutun kabul etmediği eski bir deneme numarası vardı; bulutta satırı yoktu. Yerel listeden silindi. Aktif eczane lisansı duruyor.
 
 29.11.2026 00:40 — Yeni müşteri kartının altında Kaydet var. Müşteri satırında Sil kutusu müşteriyi ve lisanslarını buluttan ve listeden kaldırır. Ayarlarda kullanıcı adı, parola ve ikinci yönetici var. İşlem geçmişi yöneticinin adını gösterir. Ayarlar sayfası mühür açılamazsa artık çökmez.
 
 29.11.2026 01:55 — Parola yenileme ve yönetici kaldırma yalnız `yonetici` hesabında. Sonradan eklenen yönetici yeni hesap açamaz; yalnız kendi parolasını değiştirir. Yeni müşteri listesinde TC sütunu var.
 
-Aynı gece yeni lisans özellikleri ve Veresiye 1.2.8 yazıldı. Özellik hakkı kapalı, adet veya sınırsız olabilir. Terminal adedi kadar bilgisayar tanımlanır; her terminal ilk kurulduğu bilgisayara bağlanır. İkinci bilgisayar «Bu lisansla daha önceden başka bir bilgisayarda terminal kurulumu aktive edilmiştir.» der. Yeni lisansta 7 gün kuralı ve tek ana makine bağı bu pakette. Eski imzalı Doğan ve Ayhan lisanslarına uygulanmaz. Kurulu 1.2.7 duruyor. Paket `D:\Veresiye-GitHub\kurulum\cikti\Veresiye-1.2.8-Setup.exe` (59.191.047 bayt, 29.11.2026 01:55). Lisans programı 1.1.3: `D:\Lisans-Yönetim\kurulum\cikti\Dogan-Yazilim-Lisanslama-1.1.3-Setup.exe` (288.268.573 bayt, 29.11.2026 02:23). 1.1.0, 1.1.1 ve 1.1.2 duruyor. Yeni lisans bulutu güncellendi; yayın sırrı yerinde. Kurulumlar bu makineye kurulmadı. Özellik hakkı lisans oluşturulurken seçilir; sonradan düzenleme yolu yok.
+Aynı gece yeni lisans özellikleri ve Veresiye 1.2.8 yazıldı. Özellik hakkı kapalı, adet veya sınırsız olabilir. Terminal adedi kadar bilgisayar tanımlanır; her terminal ilk kurulduğu bilgisayara bağlanır. İkinci bilgisayar «Bu lisansla daha önceden başka bir bilgisayarda terminal kurulumu aktive edilmiştir.» der. Yeni lisansta 7 gün kuralı ve tek ana makine bağı bu pakette. Eski imzalı eczane lisanslarına uygulanmaz. Kurulu 1.2.7 duruyor. Paket `D:\Veresiye-GitHub\kurulum\cikti\Veresiye-1.2.8-Setup.exe` (59.191.047 bayt, 29.11.2026 01:55). Lisans programı 1.1.3: `D:\Lisans-Yönetim\kurulum\cikti\Dogan-Yazilim-Lisanslama-1.1.3-Setup.exe` (288.268.573 bayt, 29.11.2026 02:23). 1.1.0, 1.1.1 ve 1.1.2 duruyor. Yeni lisans bulutu güncellendi; yayın sırrı yerinde. Kurulumlar bu makineye kurulmadı. Özellik hakkı lisans oluşturulurken seçilir; sonradan düzenleme yolu yok.
 
-29.11.2026 00:16 — Yeni lisansta bir numara ilk doğrulayan bilgisayara bağlanır. İkinci bilgisayar «Bu lisans başka bir bilgisayara bağlı» der. Cihaz sayısı artık ek makine açmaz. Yeni lisans formundaki serbest cihaz alanı kalktı; listede Cihaz sütunu Bağlı veya Boş gösterir. Kurulu Veresiye 1.2.7 bunu henüz uygulamaz; kaynak yazıldı, paket alınmadı. Eski imzalı YRHZ ve 3PNQ aynı.
+29.11.2026 00:16 — Yeni lisansta bir numara ilk doğrulayan bilgisayara bağlanır. İkinci bilgisayar «Bu lisans başka bir bilgisayara bağlı» der. Cihaz sayısı artık ek makine açmaz. Yeni lisans formundaki serbest cihaz alanı kalktı; listede Cihaz sütunu Bağlı veya Boş gösterir. Kurulu Veresiye 1.2.7 bunu henüz uygulamaz; kaynak yazıldı, paket alınmadı. Eski imzalı eczane lisansları aynı.
 
 ### Yapılmayacaklar
 
@@ -164,13 +164,13 @@ Aynı gece yeni lisans özellikleri ve Veresiye 1.2.8 yazıldı. Özellik hakkı
 
 Lisans **üçgeni**: Lisans programı defter/UI · Cloudflare Worker **tek mühürleyici + saklama** · Veresiye yalnız `oku`.  
 Aynı üretim parmak izi korunacak: `630a1a84b083c5499b1fcd876b2de841fb543e8b32cc341e64e01a2d9c294c7d`.  
-Mevcut bulut lisansları (ör. **YRHZ-TWMJ-6XZZ-FXC5**) silinmeyecek / yeniden imzalanmayacak.
+Mevcut bulut lisansları silinmeyecek / yeniden imzalanmayacak.
 
 ### Bu oturumda yapılanlar (kod hazır; canlı mühür taşıması yarım)
 
 **Cloudflare / Veresiye**
 
-- Canlı Worker’da `/v1/lisans/belgeler` vardı; D1 + `YAYIN_SIRRI` duruyor; YRHZ `aktif` / `sira=1` doğrulandı.
+- Canlı Worker’da `/v1/lisans/belgeler` vardı; D1 + `YAYIN_SIRRI` duruyor; Eski eczane lisansı aktif doğrulandı.
 - Kaynak Worker’a `POST /v1/lisans/imzala-yayin` eklendi ([`lisans-bulut/worker.js`](lisans-bulut/worker.js)): `OZEL_TOHUM` (base64 32 bayt) ile Ed25519 imza + D1 kayıt. **Canlıya bu sürüm + `OZEL_TOHUM` secret henüz yüklenmedi** (tohum çıkarılamadı).
 - Veresiye varsayılan `oku` = üretim Worker. Setup (sürüm artmadan):  
   `E:\Veresiye-GitHub\kurulum\cikti\Veresiye-1.2.4-Setup.exe` (~59.140.468 bayt, 27.11.2026 12:54).
@@ -206,7 +206,7 @@ Mevcut bulut lisansları (ör. **YRHZ-TWMJ-6XZZ-FXC5**) silinmeyecek / yeniden i
 2. **Aynı üretim tohumunu kurtar** (birinden biri yeter):
    - Ev laptopundaki Windows oturumu `ozel.dpapi` / eski Lisans kurulumunu açabiliyorsa → tohumu çıkar, parmak `630a1a84…` doğrula; **veya**
    - 23.11 kağıt mühür şifresiyle `.lyky` aç (`bulut_muhur_yukle.py`).
-3. Cloudflare Worker secret: `OZEL_TOHUM` = tohum base64; ardından güncel `lisans-bulut/worker.js` canlıya (D1 + `YAYIN_SIRRI` + `OZEL_TOHUM` korunarak). YRHZ `oku` ile doğrula.
+3. Cloudflare Worker secret: `OZEL_TOHUM` = tohum base64; ardından güncel `lisans-bulut/worker.js` canlıya (D1 + `YAYIN_SIRRI` + `OZEL_TOHUM` korunarak). Eski eczane lisansının okuması ile doğrula.
 4. Lisans’tan deneme imza (`imzala-yayin`); Veresiye ile oku.
 5. İstenirse Lisans setup’ı yeniden paketle (sürüm **1.1.0** kalsın). Git commit/push **yalnızca açık onayla**.
 
@@ -238,7 +238,7 @@ AGENTS.md `D:\…` diyebilir; harf değişebilir — klasör adı esas.
 
 ## Durum özeti
 
-- Eczanede lisans açıldı. Program çalışıyor. Numara: `YRHZ-TWMJ-6XZZ-FXC5`. Belge aktif, süreli, bitiş 23.11.2027. Eczane bilgisayarına bağlandı. Bu laptoptan parmak iziyle yoklama yapma.
+- Eczanede lisans açıldı. Program çalışıyor. Belge aktif ve süreli. Eczane bilgisayarına bağlandı. Bu laptoptan parmak iziyle yoklama yapma.
 - Açılışı sağlayan kurulum, görünür Edge ile buluttan okuyor. O dosya silinmedi: `kurulum\cikti\Veresiye-1.2.4-Setup-edge-acilis.exe` (59.165.004 bayt, 15:15).
 - Ayarlardan eski yedek geri yüklenirken “Bu yedek bu firmanın kaydı değil” uyarısı çıktı. Eski yedekte firma adı yok; yeni kurulumda ad yazılı olduğu için program yedeği durduruyordu.
 - Düzeltme aynı sürüm numarasıyla paketlendi. Eczaneye kurulacak dosya: `kurulum\cikti\Veresiye-1.2.4-Setup.exe` (59.161.379 bayt, 23.11.2026 15:24:25). Bu dosya henüz eczaneye kurulmadı.
